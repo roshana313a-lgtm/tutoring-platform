@@ -93,8 +93,9 @@ function statusLabel(instructor: User): string {
 }
 
 function rateLabel(instructor: User): string {
-  return instructor.hourly_rate > 0
-    ? `${formatNumber(instructor.hourly_rate, locale.value)} ${t('common.perHour')}`
+  const rate = instructor.hourly_rate ?? 0
+  return rate > 0
+    ? `${formatNumber(rate, locale.value)} ${t('common.perHour')}`
     : t('admin.instructors.rateUnset')
 }
 
