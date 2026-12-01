@@ -9,14 +9,29 @@ import multer from 'multer'
 import { z } from 'zod'
 
 import {
+  bookingsById,
   complaintsById,
+  createNotification,
   createUser,
   deleteUser,
+  evaluationsById,
+  favoritesByStudentId,
+  getInstructorRatingStats,
+  getInstructorSlots,
+  homeworkById,
+  notificationsById,
   platformSettings,
+  reviewsById,
+  seedWeeklySlotsForInstructor,
+  slotsById,
   toUserResponse,
   usersByEmail,
   usersById,
+  weakAreasById,
+  type BookingRecord,
   type ComplaintRecord,
+  type HomeworkRecord,
+  type ReviewRecord,
   type UserRecord,
   type UserRole,
 } from './server/store.js'
@@ -188,15 +203,67 @@ const complaintStatusUpdateSchema = z.object({
   status: z.enum(['in_progress', 'resolved']),
 })
 
+const bookingCreateSchema = z.object({
+  instructor_id: z.string().min(1),
+  slot_id: z.string().min(1),
+  is_trial: z.boolean().optional().default(false),
+  note: z.string().max(500).optional().default(''),
+})
+
+const bookingRescheduleSchema = z.object({
+  new_slot_id: z.string().min(1),
+  reason: z.string().max(300).optional().default(''),
+})
+
+const bookingReviewSchema = z.object({
+  rating: z.number().int().min(1).max(5),
+  comment: z.string().trim().min(2).max(1000),
+})
+
+const attendanceDisputeSchema = z.object({
+  reason: z.string().trim().min(3).max(500),
+})
+
+const homeworkSubmitSchema = z.object({
+  submission_text: z.string().trim().min(1).max(5000),
+  file_name: z.string().max(255).nullable().optional(),
+})
+
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: MAX_AVATAR_BYTES + 1 },
 })
 
+function enrichBooking(booking: BookingRecord) {
+  const instructor = usersById.get(booking.instructor_id)
+  const review = Array.from(reviewsById.values()).find((r) => r.booking_id === booking.id) ?? null
+  return {
+    ...booking,
+    instructor_name: instructor?.full_name.trim() || instructor?.email.split('@')[0] || 'مدرس',
+    instructor_avatar_url: instructor?.avatar_url ?? '',
+    instructor_languages: instructor?.teaching_languages ?? [],
+    instructor_rate: instructor?.hourly_rate ?? 0,
+    review,
+  }
+}
+
+function enrichHomework(hw: HomeworkRecord) {
+  const instructor = usersById.get(hw.instructor_id)
+  const nowMs = Date.now()
+  const dueMs = new Date(hw.due_at).getTime()
+  const effectiveStatus =
+    hw.status === 'published' && Number.isFinite(dueMs) && dueMs < nowMs ? 'overdue' : hw.status
+  return {
+    ...hw,
+    status: effectiveStatus,
+    instructor_name: instructor?.full_name.trim() || instructor?.email.split('@')[0] || 'مدرس',
+  }
+}
+
 const app = express()
 app.use(express.json())
 
-// Maintenance mode middleware matching backend/app/core/maintenance.py
+// Maintenance mode middleware
 const ALWAYS_ALLOWED_PATHS = new Set(['/health', '/api/v1/auth/login'])
 app.use((req: Request, res: Response, next: NextFunction) => {
   if (
@@ -240,6 +307,15 @@ app.post('/api/v1/auth/register', (req, res) => {
     password: parsed.data.password,
     role: parsed.data.role,
   })
+  if (user.role === 'student') {
+    createNotification({
+      user_id: user.id,
+      title: 'خوش آمدید به مؤسسه آموزش آنلاین',
+      message: 'پروفایل خود را تکمیل کنید و اولین جلسه آموزشی را با مدرس دلخواهتان رزرو کنید.',
+      type: 'system',
+      link: '/dashboard/student/discover',
+    })
+  }
   res.status(201).json({
     user: toUserResponse(user),
     access_token: signAccessToken(user),
@@ -352,6 +428,13 @@ app.post(
 app.use('/media', express.static(MEDIA_DIR))
 
 // Complaints
+app.get('/api/v1/complaints/mine', requireAuth, (req: AuthedRequest, res) => {
+  const mine = Array.from(complaintsById.values())
+    .filter((c) => c.user_id === req.currentUser!.id)
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))
+  res.json(mine)
+})
+
 app.post('/api/v1/complaints', requireAuth, (req: AuthedRequest, res) => {
   const parsed = complaintCreateSchema.safeParse(req.body)
   if (!parsed.success) {
@@ -367,7 +450,41 @@ app.post('/api/v1/complaints', requireAuth, (req: AuthedRequest, res) => {
     created_at: new Date().toISOString(),
   }
   complaintsById.set(complaint.id, complaint)
+  createNotification({
+    user_id: req.currentUser!.id,
+    title: 'تیکت پشتیبانی ثبت شد',
+    message: `تیکت «${complaint.subject}» برای مدیر مؤسسه ارسال شد و در صف بررسی است.`,
+    type: 'support',
+    link: '/dashboard/support',
+  })
   res.status(201).json(complaint)
+})
+
+// Notifications
+app.get('/api/v1/notifications', requireAuth, (req: AuthedRequest, res) => {
+  const items = Array.from(notificationsById.values())
+    .filter((n) => n.user_id === req.currentUser!.id)
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))
+  res.json(items)
+})
+
+app.patch('/api/v1/notifications/:notificationId/read', requireAuth, (req: AuthedRequest, res) => {
+  const item = notificationsById.get(String(req.params.notificationId))
+  if (!item || item.user_id !== req.currentUser!.id) {
+    sendError(res, 404, 'NOT_FOUND', 'Notification not found')
+    return
+  }
+  item.is_read = true
+  res.json(item)
+})
+
+app.post('/api/v1/notifications/read-all', requireAuth, (req: AuthedRequest, res) => {
+  for (const item of notificationsById.values()) {
+    if (item.user_id === req.currentUser!.id) {
+      item.is_read = true
+    }
+  }
+  res.json({ ok: true })
 })
 
 // Dashboard stats
@@ -377,34 +494,88 @@ app.get('/api/v1/dashboard/admin/stats', requireRole('admin'), (_req, res) => {
   const openComplaints = Array.from(complaintsById.values()).filter(
     (c) => c.status === 'open',
   ).length
+  const activeClasses = Array.from(bookingsById.values()).filter(
+    (b) => b.status === 'confirmed' || b.status === 'rescheduled',
+  ).length
   res.json({
     pending_instructors: pendingInstructors,
     total_users: users.length,
-    active_classes: 0,
+    active_classes: activeClasses,
     open_complaints: openComplaints,
   })
 })
 
-app.get('/api/v1/dashboard/instructor/stats', requireRole('instructor'), (_req, res) => {
+app.get('/api/v1/dashboard/instructor/stats', requireRole('instructor'), (req: AuthedRequest, res) => {
+  const instructorId = req.currentUser!.id
+  const myBookings = Array.from(bookingsById.values()).filter((b) => b.instructor_id === instructorId)
+  const todayStr = new Date().toISOString().slice(0, 10)
+  const todayClasses = myBookings.filter(
+    (b) =>
+      (b.status === 'confirmed' || b.status === 'rescheduled') &&
+      b.start_at.slice(0, 10) === todayStr,
+  ).length
+  const pendingGrading = Array.from(homeworkById.values()).filter(
+    (h) => h.instructor_id === instructorId && (h.status === 'submitted' || h.status === 'late_submitted'),
+  ).length
+  const uniqueStudents = new Set(myBookings.map((b) => b.student_id)).size
   res.json({
-    today_classes: 0,
-    pending_grading: 0,
-    total_students: 0,
+    today_classes: todayClasses,
+    pending_grading: pendingGrading,
+    total_students: uniqueStudents,
   })
 })
 
-app.get('/api/v1/dashboard/student/stats', requireRole('student'), (_req, res) => {
+app.get('/api/v1/dashboard/student/stats', requireRole('student'), (req: AuthedRequest, res) => {
+  const studentId = req.currentUser!.id
+  const myBookings = Array.from(bookingsById.values()).filter((b) => b.student_id === studentId)
+  const upcomingList = myBookings
+    .filter((b) => b.status === 'confirmed' || b.status === 'rescheduled')
+    .sort((a, b) => a.start_at.localeCompare(b.start_at))
+
+  const completedClasses = myBookings.filter((b) => b.status === 'completed').length
+
+  const myHomework = Array.from(homeworkById.values())
+    .filter((h) => h.student_id === studentId)
+    .map(enrichHomework)
+  const pendingHomeworkList = myHomework.filter(
+    (h) => h.status === 'published' || h.status === 'overdue',
+  )
+
+  const gradedScores = myHomework
+    .filter((h) => h.grade !== null)
+    .map((h) => h.grade as number)
+  const evalScores = Array.from(evaluationsById.values())
+    .filter((e) => e.student_id === studentId)
+    .map((e) => e.score)
+  const allScores = [...gradedScores, ...evalScores]
+  const averageGrade =
+    allScores.length > 0
+      ? Number((allScores.reduce((acc, s) => acc + s, 0) / allScores.length).toFixed(1))
+      : 0.0
+
+  const weakAreasCount = Array.from(weakAreasById.values()).filter(
+    (w) => w.student_id === studentId && !w.completed,
+  ).length
+
   res.json({
-    upcoming_classes: 0,
-    pending_homework: 0,
-    average_grade: 0.0,
+    upcoming_classes: upcomingList.length,
+    pending_homework: pendingHomeworkList.length,
+    average_grade: averageGrade,
+    completed_classes: completedClasses,
+    weak_areas_count: weakAreasCount,
+    next_class: upcomingList[0] ? enrichBooking(upcomingList[0]) : null,
+    recent_homework: pendingHomeworkList.slice(0, 3),
   })
 })
 
 // Instructors discovery
-app.get('/api/v1/instructors', requireAuth, (req, res) => {
+app.get('/api/v1/instructors', requireAuth, (req: AuthedRequest, res) => {
   const rawSearch = typeof req.query.search === 'string' ? req.query.search.slice(0, 100) : ''
+  const rawLanguage = typeof req.query.language === 'string' ? req.query.language.trim() : ''
+  const rawSort = typeof req.query.sort === 'string' ? req.query.sort : 'default'
+  const rawMinRating = req.query.min_rating
   const rawMaxPrice = req.query.max_price
+
   let maxPrice: number | null = null
   if (rawMaxPrice !== undefined && rawMaxPrice !== '') {
     const parsedPrice = Number(rawMaxPrice)
@@ -415,6 +586,14 @@ app.get('/api/v1/instructors', requireAuth, (req, res) => {
     maxPrice = parsedPrice
   }
 
+  let minRating: number | null = null
+  if (rawMinRating !== undefined && rawMinRating !== '') {
+    const parsedRating = Number(rawMinRating)
+    if (Number.isFinite(parsedRating) && parsedRating >= 0) {
+      minRating = parsedRating
+    }
+  }
+
   let instructors = Array.from(usersById.values()).filter(
     (u) => u.role === 'instructor' && u.is_approved && u.is_active,
   )
@@ -423,41 +602,82 @@ app.get('/api/v1/instructors', requireAuth, (req, res) => {
     instructors = instructors.filter((u) => u.hourly_rate <= maxPrice)
   }
 
+  if (rawLanguage) {
+    instructors = instructors.filter((u) =>
+      u.teaching_languages.some((lang) => lang.toLowerCase() === rawLanguage.toLowerCase()),
+    )
+  }
+
   const term = rawSearch.trim().toLowerCase()
   if (term) {
     instructors = instructors.filter(
       (u) =>
         u.full_name.toLowerCase().includes(term) ||
+        u.short_summary.toLowerCase().includes(term) ||
         u.teaching_languages.some((lang) => lang.toLowerCase().includes(term)),
     )
   }
 
-  instructors.sort((a, b) => {
-    const byName = a.full_name.localeCompare(b.full_name)
-    return byName !== 0 ? byName : a.email.localeCompare(b.email)
-  })
+  const studentFavs = favoritesByStudentId.get(req.currentUser!.id) ?? new Set<string>()
 
-  res.json(
-    instructors.map((u) => ({
+  let enriched = instructors.map((u) => {
+    const stats = getInstructorRatingStats(u.id)
+    const nextSlot = getInstructorSlots(u.id).find(
+      (s) => !s.is_booked && new Date(s.start_at).getTime() > Date.now(),
+    )
+    return {
       id: u.id,
       full_name: u.full_name,
       email: u.email,
       short_summary: u.short_summary,
+      bio: u.bio,
       teaching_languages: [...u.teaching_languages],
       hourly_rate: u.hourly_rate,
       education_level: u.education_level,
+      years_of_experience: u.years_of_experience,
       avatar_url: u.avatar_url,
-      average_rating: null,
-    })),
-  )
+      average_rating: stats.average_rating,
+      review_count: stats.review_count,
+      is_favorite: studentFavs.has(u.id),
+      next_available_slot: nextSlot ? nextSlot.start_at : null,
+    }
+  })
+
+  if (minRating !== null) {
+    enriched = enriched.filter((u) => (u.average_rating ?? 0) >= minRating)
+  }
+
+  if (rawSort === 'price_asc') {
+    enriched.sort((a, b) => a.hourly_rate - b.hourly_rate)
+  } else if (rawSort === 'price_desc') {
+    enriched.sort((a, b) => b.hourly_rate - a.hourly_rate)
+  } else if (rawSort === 'rating') {
+    enriched.sort((a, b) => (b.average_rating ?? 0) - (a.average_rating ?? 0))
+  } else if (rawSort === 'experience') {
+    enriched.sort((a, b) => b.years_of_experience - a.years_of_experience)
+  } else {
+    enriched.sort((a, b) => {
+      const byName = a.full_name.localeCompare(b.full_name)
+      return byName !== 0 ? byName : a.email.localeCompare(b.email)
+    })
+  }
+
+  res.json(enriched)
 })
 
-app.get('/api/v1/instructors/:instructorId', requireAuth, (req, res) => {
+app.get('/api/v1/instructors/:instructorId', requireAuth, (req: AuthedRequest, res) => {
   const instructor = usersById.get(String(req.params.instructorId))
   if (!instructor || instructor.role !== 'instructor' || !instructor.is_approved || !instructor.is_active) {
     sendError(res, 404, 'NOT_FOUND', 'Instructor not found')
     return
   }
+  const stats = getInstructorRatingStats(instructor.id)
+  const studentFavs = favoritesByStudentId.get(req.currentUser!.id) ?? new Set<string>()
+  const slots = getInstructorSlots(instructor.id)
+  const reviews = Array.from(reviewsById.values())
+    .filter((r) => r.instructor_id === instructor.id)
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))
+
   res.json({
     id: instructor.id,
     full_name: instructor.full_name,
@@ -466,11 +686,452 @@ app.get('/api/v1/instructors/:instructorId', requireAuth, (req, res) => {
     bio: instructor.bio,
     teaching_languages: [...instructor.teaching_languages],
     hourly_rate: instructor.hourly_rate,
-    average_rating: null,
+    average_rating: stats.average_rating,
+    review_count: stats.review_count,
     years_of_experience: instructor.years_of_experience,
     education_level: instructor.education_level,
+    is_favorite: studentFavs.has(instructor.id),
+    availability_slots: slots,
+    reviews,
   })
 })
+
+// Student Favorites
+app.get('/api/v1/student/favorites', requireRole('student'), (req: AuthedRequest, res) => {
+  const favs = favoritesByStudentId.get(req.currentUser!.id) ?? new Set<string>()
+  res.json(Array.from(favs))
+})
+
+app.post('/api/v1/student/favorites/:instructorId', requireRole('student'), (req: AuthedRequest, res) => {
+  const instructorId = String(req.params.instructorId)
+  const instructor = usersById.get(instructorId)
+  if (!instructor || instructor.role !== 'instructor' || !instructor.is_approved) {
+    sendError(res, 404, 'NOT_FOUND', 'Instructor not found')
+    return
+  }
+  let favs = favoritesByStudentId.get(req.currentUser!.id)
+  if (!favs) {
+    favs = new Set<string>()
+    favoritesByStudentId.set(req.currentUser!.id, favs)
+  }
+  favs.add(instructorId)
+  res.json({ instructor_id: instructorId, is_favorite: true })
+})
+
+app.delete('/api/v1/student/favorites/:instructorId', requireRole('student'), (req: AuthedRequest, res) => {
+  const instructorId = String(req.params.instructorId)
+  const favs = favoritesByStudentId.get(req.currentUser!.id)
+  favs?.delete(instructorId)
+  res.json({ instructor_id: instructorId, is_favorite: false })
+})
+
+// Student Bookings & Sessions
+app.get('/api/v1/student/bookings', requireRole('student'), (req: AuthedRequest, res) => {
+  const studentId = req.currentUser!.id
+  const items = Array.from(bookingsById.values())
+    .filter((b) => b.student_id === studentId)
+    .sort((a, b) => a.start_at.localeCompare(b.start_at))
+    .map(enrichBooking)
+  res.json(items)
+})
+
+app.post('/api/v1/student/bookings', requireRole('student'), (req: AuthedRequest, res) => {
+  const parsed = bookingCreateSchema.safeParse(req.body)
+  if (!parsed.success) {
+    sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+    return
+  }
+  const student = req.currentUser!
+  const instructor = usersById.get(parsed.data.instructor_id)
+  if (!instructor || instructor.role !== 'instructor' || !instructor.is_approved || !instructor.is_active) {
+    sendError(res, 404, 'NOT_FOUND', 'Instructor not found')
+    return
+  }
+  const slot = slotsById.get(parsed.data.slot_id)
+  if (!slot || slot.instructor_id !== instructor.id) {
+    sendError(res, 404, 'SLOT_NOT_FOUND', 'Availability slot not found')
+    return
+  }
+  if (slot.is_booked) {
+    sendError(res, 409, 'SLOT_UNAVAILABLE', 'This slot has already been booked')
+    return
+  }
+
+  // Prevent student overlapping booking at exact same start time
+  const hasConflict = Array.from(bookingsById.values()).some(
+    (b) =>
+      b.student_id === student.id &&
+      (b.status === 'confirmed' || b.status === 'rescheduled') &&
+      b.start_at === slot.start_at,
+  )
+  if (hasConflict) {
+    sendError(res, 409, 'BOOKING_CONFLICT', 'You already have a class scheduled at this time')
+    return
+  }
+
+  const bookingId = crypto.randomUUID()
+  slot.is_booked = true
+  slot.booked_by_booking_id = bookingId
+
+  const primaryLanguage = instructor.teaching_languages[0] ?? 'زبان'
+  const booking: BookingRecord = {
+    id: bookingId,
+    student_id: student.id,
+    instructor_id: instructor.id,
+    slot_id: slot.id,
+    start_at: slot.start_at,
+    end_at: slot.end_at,
+    is_trial: parsed.data.is_trial,
+    note: parsed.data.note,
+    status: 'confirmed',
+    session_status: 'ready',
+    attendance: 'pending',
+    attendance_dispute_reason: null,
+    join_url: `https://classroom.institute.local/room/${bookingId}`,
+    recording_url: null,
+    materials: [
+      {
+        id: crypto.randomUUID(),
+        title: `برنامه جلسه ${primaryLanguage} با ${instructor.full_name || 'مدرس'}`,
+        kind: 'slides',
+        summary: 'فایل آمادگی پیش از شروع جلسه و واژگان کلیدی',
+      },
+    ],
+    created_at: new Date().toISOString(),
+  }
+  bookingsById.set(booking.id, booking)
+
+  // Add linked starter homework if student doesn't have an active one with this instructor yet
+  const hasActiveHwForInstructor = Array.from(homeworkById.values()).some(
+    (h) =>
+      h.student_id === student.id &&
+      h.instructor_id === instructor.id &&
+      h.status === 'published',
+  )
+  if (!hasActiveHwForInstructor) {
+    const hwId = crypto.randomUUID()
+    homeworkById.set(hwId, {
+      id: hwId,
+      student_id: student.id,
+      instructor_id: instructor.id,
+      booking_id: booking.id,
+      title: `تمرین آمادگی پیش از جلسه (${primaryLanguage})`,
+      instructions:
+        'لطفاً پیش از شروع کلاس، سه هدف اصلی خود از این جلسه را بنویسید و یک پاراگراف کوتاه درباره موضوع دلخواهتان ارسال کنید.',
+      language: primaryLanguage,
+      due_at: slot.start_at,
+      status: 'published',
+      attachment_name: 'session-prep-guide.pdf',
+      submission_text: '',
+      submission_file_name: null,
+      submitted_at: null,
+      grade: null,
+      max_grade: 20,
+      feedback: '',
+      created_at: new Date().toISOString(),
+    })
+  }
+
+  createNotification({
+    user_id: student.id,
+    title: 'رزرو کلاس با موفقیت ثبت شد',
+    message: `جلسه شما با ${instructor.full_name || instructor.email} تأیید شد.`,
+    type: 'booking',
+    link: '/dashboard/classes',
+  })
+
+  res.status(201).json(enrichBooking(booking))
+})
+
+app.patch('/api/v1/student/bookings/:bookingId/cancel', requireRole('student'), (req: AuthedRequest, res) => {
+  const booking = bookingsById.get(String(req.params.bookingId))
+  if (!booking || booking.student_id !== req.currentUser!.id) {
+    sendError(res, 404, 'NOT_FOUND', 'Booking not found')
+    return
+  }
+  if (booking.status === 'completed' || booking.status === 'cancelled_by_student') {
+    sendError(res, 409, 'INVALID_TRANSITION', 'Booking cannot be cancelled in its current state')
+    return
+  }
+  booking.status = 'cancelled_by_student'
+  booking.session_status = 'cancelled'
+
+  const slot = slotsById.get(booking.slot_id)
+  if (slot) {
+    slot.is_booked = false
+    slot.booked_by_booking_id = null
+  }
+
+  createNotification({
+    user_id: req.currentUser!.id,
+    title: 'لغو جلسه ثبت شد',
+    message: 'زمان رزروشده آزاد شد و می‌توانید در زمان دیگری کلاس را رزرو کنید.',
+    type: 'booking',
+    link: '/dashboard/classes',
+  })
+
+  res.json(enrichBooking(booking))
+})
+
+app.patch('/api/v1/student/bookings/:bookingId/reschedule', requireRole('student'), (req: AuthedRequest, res) => {
+  const parsed = bookingRescheduleSchema.safeParse(req.body)
+  if (!parsed.success) {
+    sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+    return
+  }
+  const booking = bookingsById.get(String(req.params.bookingId))
+  if (!booking || booking.student_id !== req.currentUser!.id) {
+    sendError(res, 404, 'NOT_FOUND', 'Booking not found')
+    return
+  }
+  if (booking.status === 'completed' || booking.status === 'cancelled_by_student') {
+    sendError(res, 409, 'INVALID_TRANSITION', 'Booking cannot be rescheduled')
+    return
+  }
+  const newSlot = slotsById.get(parsed.data.new_slot_id)
+  if (!newSlot || newSlot.instructor_id !== booking.instructor_id) {
+    sendError(res, 404, 'SLOT_NOT_FOUND', 'New slot not found')
+    return
+  }
+  if (newSlot.is_booked) {
+    sendError(res, 409, 'SLOT_UNAVAILABLE', 'Selected slot is already booked')
+    return
+  }
+
+  const oldSlot = slotsById.get(booking.slot_id)
+  if (oldSlot) {
+    oldSlot.is_booked = false
+    oldSlot.booked_by_booking_id = null
+  }
+
+  newSlot.is_booked = true
+  newSlot.booked_by_booking_id = booking.id
+  booking.slot_id = newSlot.id
+  booking.start_at = newSlot.start_at
+  booking.end_at = newSlot.end_at
+  booking.status = 'rescheduled'
+
+  createNotification({
+    user_id: req.currentUser!.id,
+    title: 'زمان کلاس تغییر یافت',
+    message: 'زمان جدید جلسه شما با موفقیت به‌روزرسانی شد.',
+    type: 'booking',
+    link: '/dashboard/classes',
+  })
+
+  res.json(enrichBooking(booking))
+})
+
+app.post('/api/v1/student/bookings/:bookingId/complete', requireRole('student'), (req: AuthedRequest, res) => {
+  const booking = bookingsById.get(String(req.params.bookingId))
+  if (!booking || booking.student_id !== req.currentUser!.id) {
+    sendError(res, 404, 'NOT_FOUND', 'Booking not found')
+    return
+  }
+  if (booking.status === 'cancelled_by_student') {
+    sendError(res, 409, 'INVALID_TRANSITION', 'Cancelled booking cannot be completed')
+    return
+  }
+  booking.status = 'completed'
+  booking.session_status = 'completed'
+  booking.attendance = 'present'
+  booking.recording_url = `/media/recordings/${booking.id}.mp4`
+
+  createNotification({
+    user_id: req.currentUser!.id,
+    title: 'جلسه آموزشی تکمیل شد',
+    message: 'اکنون می‌توانید به مدرس خود امتیاز دهید و فایل ضبط جلسه را مشاهده کنید.',
+    type: 'booking',
+    link: '/dashboard/classes',
+  })
+
+  res.json(enrichBooking(booking))
+})
+
+app.post('/api/v1/student/bookings/:bookingId/review', requireRole('student'), (req: AuthedRequest, res) => {
+  const parsed = bookingReviewSchema.safeParse(req.body)
+  if (!parsed.success) {
+    sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+    return
+  }
+  const booking = bookingsById.get(String(req.params.bookingId))
+  if (!booking || booking.student_id !== req.currentUser!.id) {
+    sendError(res, 404, 'NOT_FOUND', 'Booking not found')
+    return
+  }
+  if (booking.status !== 'completed') {
+    sendError(res, 409, 'INVALID_TRANSITION', 'Only completed sessions can be reviewed')
+    return
+  }
+  const duplicate = Array.from(reviewsById.values()).some((r) => r.booking_id === booking.id)
+  if (duplicate) {
+    sendError(res, 409, 'REVIEW_EXISTS', 'You have already reviewed this session')
+    return
+  }
+  const student = req.currentUser!
+  const review: ReviewRecord = {
+    id: crypto.randomUUID(),
+    booking_id: booking.id,
+    instructor_id: booking.instructor_id,
+    student_id: student.id,
+    student_name: student.full_name.trim() || student.email.split('@')[0],
+    rating: parsed.data.rating,
+    comment: parsed.data.comment,
+    created_at: new Date().toISOString(),
+  }
+  reviewsById.set(review.id, review)
+  res.status(201).json(review)
+})
+
+app.post(
+  '/api/v1/student/bookings/:bookingId/attendance-dispute',
+  requireRole('student'),
+  (req: AuthedRequest, res) => {
+    const parsed = attendanceDisputeSchema.safeParse(req.body)
+    if (!parsed.success) {
+      sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+      return
+    }
+    const booking = bookingsById.get(String(req.params.bookingId))
+    if (!booking || booking.student_id !== req.currentUser!.id) {
+      sendError(res, 404, 'NOT_FOUND', 'Booking not found')
+      return
+    }
+    booking.attendance_dispute_reason = parsed.data.reason
+    createNotification({
+      user_id: req.currentUser!.id,
+      title: 'درخواست بررسی حضور و غیاب ثبت شد',
+      message: 'درخواست اصلاح وضعیت حضور شما برای بررسی مدرس و مدیر ثبت گردید.',
+      type: 'support',
+      link: '/dashboard/classes',
+    })
+    res.json(enrichBooking(booking))
+  },
+)
+
+// Student Homework
+app.get('/api/v1/student/homework', requireRole('student'), (req: AuthedRequest, res) => {
+  const studentId = req.currentUser!.id
+  const items = Array.from(homeworkById.values())
+    .filter((h) => h.student_id === studentId)
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))
+    .map(enrichHomework)
+  res.json(items)
+})
+
+app.post('/api/v1/student/homework/:homeworkId/submit', requireRole('student'), (req: AuthedRequest, res) => {
+  const parsed = homeworkSubmitSchema.safeParse(req.body)
+  if (!parsed.success) {
+    sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+    return
+  }
+  const hw = homeworkById.get(String(req.params.homeworkId))
+  if (!hw || hw.student_id !== req.currentUser!.id) {
+    sendError(res, 404, 'NOT_FOUND', 'Homework not found')
+    return
+  }
+  if (hw.status === 'graded') {
+    sendError(res, 409, 'ALREADY_GRADED', 'Graded homework cannot be modified')
+    return
+  }
+  const dueMs = new Date(hw.due_at).getTime()
+  const isLate = Number.isFinite(dueMs) && Date.now() > dueMs
+
+  hw.submission_text = parsed.data.submission_text
+  hw.submission_file_name = parsed.data.file_name ?? null
+  hw.submitted_at = new Date().toISOString()
+  hw.status = isLate ? 'late_submitted' : 'submitted'
+
+  createNotification({
+    user_id: req.currentUser!.id,
+    title: 'تکلیف ارسال شد',
+    message: `تکلیف «${hw.title}» با موفقیت تحویل داده شد.`,
+    type: 'homework',
+    link: '/dashboard/homework',
+  })
+
+  res.json(enrichHomework(hw))
+})
+
+// Student Progress & Weak Areas
+app.get('/api/v1/student/progress', requireRole('student'), (req: AuthedRequest, res) => {
+  const student = req.currentUser!
+  const myEvaluations = Array.from(evaluationsById.values())
+    .filter((e) => e.student_id === student.id)
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))
+    .map((e) => {
+      const instructor = usersById.get(e.instructor_id)
+      return {
+        ...e,
+        instructor_name: instructor?.full_name.trim() || instructor?.email.split('@')[0] || 'مدرس',
+      }
+    })
+
+  const myWeakAreas = Array.from(weakAreasById.values())
+    .filter((w) => w.student_id === student.id)
+    .sort((a, b) => Number(a.completed) - Number(b.completed))
+    .map((w) => {
+      const instructor = usersById.get(w.instructor_id)
+      return {
+        ...w,
+        instructor_name: instructor?.full_name.trim() || instructor?.email.split('@')[0] || 'مدرس',
+      }
+    })
+
+  const myBookings = Array.from(bookingsById.values()).filter((b) => b.student_id === student.id)
+  const completedSessions = myBookings.filter((b) => b.status === 'completed').length
+  const attendanceSummary = {
+    present: myBookings.filter((b) => b.attendance === 'present').length,
+    late: myBookings.filter((b) => b.attendance === 'late').length,
+    absent: myBookings.filter((b) => b.attendance === 'absent').length,
+    excused: myBookings.filter((b) => b.attendance === 'excused').length,
+  }
+
+  const latestEval = myEvaluations[0]
+  const skills = latestEval
+    ? latestEval.skills
+    : {
+        speaking: 0,
+        listening: 0,
+        reading: 0,
+        writing: 0,
+        grammar: 0,
+        vocabulary: 0,
+      }
+
+  const overallScore =
+    myEvaluations.length > 0
+      ? Number(
+          (myEvaluations.reduce((acc, e) => acc + e.score, 0) / myEvaluations.length).toFixed(1),
+        )
+      : 0
+
+  res.json({
+    current_level: student.current_level || 'beginner',
+    learning_goal: student.learning_goal || '',
+    cefr_level: latestEval?.cefr_level ?? 'A2',
+    overall_score: overallScore,
+    completed_sessions: completedSessions,
+    attendance_summary: attendanceSummary,
+    skills,
+    evaluations: myEvaluations,
+    weak_areas: myWeakAreas,
+  })
+})
+
+app.post(
+  '/api/v1/student/weak-areas/:areaId/practice-toggle',
+  requireRole('student'),
+  (req: AuthedRequest, res) => {
+    const area = weakAreasById.get(String(req.params.areaId))
+    if (!area || area.student_id !== req.currentUser!.id) {
+      sendError(res, 404, 'NOT_FOUND', 'Weak area not found')
+      return
+    }
+    area.completed = !area.completed
+    res.json(area)
+  },
+)
 
 // Admin routes
 const MANAGED_ROLES = new Set<UserRole>(['student', 'instructor'])
@@ -532,6 +1193,9 @@ app.patch('/api/v1/admin/instructors/:instructorId/approve', requireRole('admin'
     return
   }
   instructor.is_approved = true
+  if (getInstructorSlots(instructor.id).length === 0) {
+    seedWeeklySlotsForInstructor(instructor.id, [10, 14, 17])
+  }
   res.json(toUserResponse(instructor))
 })
 
@@ -574,6 +1238,15 @@ app.patch('/api/v1/admin/complaints/:complaintId/status', requireRole('admin'), 
     return
   }
   complaint.status = parsed.data.status
+  createNotification({
+    user_id: complaint.user_id,
+    title: 'به‌روزرسانی وضعیت تیکت پشتیبانی',
+    message: `وضعیت تیکت «${complaint.subject}» به ${
+      parsed.data.status === 'resolved' ? 'حل‌شده' : 'در حال بررسی'
+    } تغییر یافت.`,
+    type: 'support',
+    link: '/dashboard/support',
+  })
   res.json(complaint)
 })
 
@@ -599,9 +1272,17 @@ app.get('/api/v1/admin/quality', requireRole('admin'), (_req, res) => {
   const suspendedUsers = Array.from(usersById.values()).filter(
     (u) => MANAGED_ROLES.has(u.role) && !u.is_active,
   ).length
+  const completedCount = Array.from(bookingsById.values()).filter(
+    (b) => b.status === 'completed',
+  ).length
+  const allReviews = Array.from(reviewsById.values())
+  const averageRating =
+    allReviews.length > 0
+      ? Number((allReviews.reduce((acc, r) => acc + r.rating, 0) / allReviews.length).toFixed(1))
+      : 0.0
   res.json({
-    total_classes: 0,
-    average_rating: 0.0,
+    total_classes: completedCount,
+    average_rating: averageRating,
     suspended_users: suspendedUsers,
   })
 })

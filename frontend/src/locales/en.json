@@ -498,7 +498,254 @@
       "submitting": "Sending…",
       "required": "Please fill in both the subject and the description.",
       "success": "Your complaint was submitted. The admin will review it shortly.",
-      "hint": "The admin reply will appear in this panel."
+      "hint": "The admin reply will appear in this panel.",
+      "historyTitle": "My tickets",
+      "historySubtitle": "Track the status of your submitted support tickets",
+      "historyEmpty": "You have not submitted any tickets yet.",
+      "statusOpen": "Open",
+      "statusInProgress": "In progress",
+      "statusResolved": "Resolved"
+    }
+  },
+  "topbar": {
+    "notificationsTitle": "Notifications",
+    "notificationsEmpty": "You have no notifications.",
+    "markAllRead": "Mark all read",
+    "searchResultsEmpty": "No matching results.",
+    "searchHint": "Jump to dashboard pages or approved instructors",
+    "profileMenu": {
+      "profile": "My profile",
+      "settings": "Account settings",
+      "logout": "Sign out"
+    }
+  },
+  "student": {
+    "dashboard": {
+      "bookAction": "Book a session",
+      "completionTitle": "Student profile completion",
+      "completionPercent": "{percent}% complete",
+      "completionCta": "Edit profile",
+      "steps": {
+        "name": "Full name",
+        "phone": "Phone number",
+        "avatar": "Profile photo",
+        "learning": "Level & learning goal"
+      },
+      "nextClassTitle": "Next upcoming class",
+      "nextClassEmptyTitle": "No class booked yet",
+      "nextClassEmptyHint": "Book your first trial or regular session with an approved instructor.",
+      "nextClassEmptyCta": "Book your first trial class",
+      "trialTag": "Trial session",
+      "joinLobby": "Pre-join check",
+      "viewClasses": "All classes",
+      "homeworkQuickTitle": "Pending homework",
+      "homeworkQuickEmpty": "You are caught up on all homework.",
+      "viewHomework": "Manage homework",
+      "weakAreasAlert": "You have {count} active weak areas to practice",
+      "viewProgress": "View progress"
+    },
+    "discovery": {
+      "allLanguages": "All languages",
+      "favoritesOnly": "Favorites only",
+      "sortLabel": "Sort",
+      "sortDefault": "Recommended",
+      "sortRating": "Top rated",
+      "sortPriceAsc": "Lowest price",
+      "sortPriceDesc": "Highest price",
+      "sortExperience": "Most experienced",
+      "compare": "Compare",
+      "compareLimit": "You can compare up to 3 instructors at once.",
+      "compareTrayTitle": "{count} instructors selected to compare",
+      "compareOpen": "Compare side-by-side",
+      "compareClear": "Clear",
+      "compareModalTitle": "Compare instructors",
+      "favoriteAdd": "Add to favorites",
+      "favoriteRemove": "Remove from favorites",
+      "favoriteAdded": "Instructor added to favorites.",
+      "favoriteRemoved": "Instructor removed from favorites.",
+      "nextSlot": "Next available",
+      "noSlot": "No open slots",
+      "reviewsCount": "({count} reviews)"
+    },
+    "booking": {
+      "calendarTitle": "Weekly availability calendar",
+      "timezoneLabel": "Displayed in timezone: {tz}",
+      "noSlots": "No open availability slots in the upcoming week.",
+      "slotBooked": "Booked",
+      "slotAvailable": "Available",
+      "drawerTitle": "Booking summary",
+      "selectSlotPrompt": "Select an available slot from the calendar.",
+      "selectedSlot": "Selected time",
+      "trialOption": "Book as a trial session",
+      "noteLabel": "Note for instructor (optional)",
+      "notePlaceholder": "Share your goals or topics for this session…",
+      "policyNotice": "Free cancellation is available up to 24 hours before class start.",
+      "submitting": "Confirming booking…",
+      "success": "Your class has been booked!",
+      "goToClasses": "View in My classes",
+      "conflict": "This slot is already booked or conflicts with another session.",
+      "reviewsTitle": "Student reviews",
+      "reviewsEmpty": "No reviews have been posted for this instructor yet."
+    },
+    "classes": {
+      "eyebrow": "Schedule",
+      "title": "My classes",
+      "subtitle": "Manage upcoming sessions, join live classrooms, review materials, and leave feedback",
+      "tabs": {
+        "upcoming": "Upcoming",
+        "past": "Past",
+        "cancelled": "Cancelled"
+      },
+      "emptyUpcoming": "You have no upcoming classes. Browse instructors to book your next session.",
+      "emptyPast": "No completed sessions recorded yet.",
+      "emptyCancelled": "No cancelled classes.",
+      "discoverCta": "Find an instructor",
+      "status": {
+        "scheduled": "Scheduled",
+        "ready": "Ready to join",
+        "in_progress": "In progress",
+        "completed": "Completed",
+        "cancelled": "Cancelled"
+      },
+      "attendance": {
+        "pending": "Pending",
+        "present": "Present",
+        "late": "Late",
+        "absent": "Absent",
+        "excused": "Excused"
+      },
+      "actions": {
+        "preJoin": "Join classroom",
+        "reschedule": "Reschedule",
+        "cancel": "Cancel class",
+        "materials": "Materials & recording",
+        "review": "Leave review",
+        "dispute": "Dispute attendance"
+      },
+      "preJoinModal": {
+        "title": "Pre-join device check",
+        "subtitle": "Verify your microphone, camera, and connection before entering the room.",
+        "micLabel": "Microphone",
+        "camLabel": "Camera",
+        "netLabel": "Network stability",
+        "ready": "Ready & connected",
+        "fallback": "Browser devices restricted (ready in simulation mode)",
+        "enterRoom": "Enter classroom"
+      },
+      "classroomModal": {
+        "title": "Online classroom",
+        "withInstructor": "Session with {name}",
+        "liveBadge": "Live session",
+        "notesLabel": "Your session notes",
+        "notesPlaceholder": "Jot down key phrases and takeaways from this session…",
+        "micToggle": "Microphone",
+        "camToggle": "Camera",
+        "completeSession": "Finish & complete session"
+      },
+      "rescheduleModal": {
+        "title": "Reschedule session",
+        "subtitle": "Choose another available slot from the instructor's calendar.",
+        "confirm": "Confirm reschedule",
+        "noSlots": "No other open slots available."
+      },
+      "materialsModal": {
+        "title": "Class materials & recording",
+        "recording": "Session recording",
+        "recordingReady": "Recording is ready to watch",
+        "noRecording": "Recording is not published yet.",
+        "empty": "No study materials attached to this session."
+      },
+      "reviewModal": {
+        "title": "Rate & review session",
+        "ratingLabel": "Your rating (out of 5)",
+        "commentLabel": "Your feedback",
+        "commentPlaceholder": "Share how the session went…",
+        "submit": "Submit review"
+      },
+      "disputeModal": {
+        "title": "Report attendance discrepancy",
+        "reasonPlaceholder": "Explain why the recorded attendance status needs review…",
+        "submit": "Submit dispute"
+      },
+      "messages": {
+        "cancelled": "Class cancelled and slot released.",
+        "rescheduled": "Session rescheduled successfully.",
+        "completed": "Session completed! You can now leave a review.",
+        "reviewed": "Thank you! Your review has been posted.",
+        "disputed": "Attendance dispute submitted for review."
+      }
+    },
+    "homework": {
+      "eyebrow": "Assignments",
+      "title": "My homework",
+      "subtitle": "Review instructions, submit responses, and check instructor feedback",
+      "tabs": {
+        "all": "All",
+        "pending": "Pending",
+        "submitted": "Submitted",
+        "graded": "Graded",
+        "overdue": "Overdue"
+      },
+      "status": {
+        "published": "Pending",
+        "submitted": "Submitted",
+        "late_submitted": "Late submitted",
+        "graded": "Graded",
+        "overdue": "Overdue"
+      },
+      "empty": "No homework items in this tab.",
+      "dueAt": "Due: {date}",
+      "gradeLabel": "Grade: {grade} / {max}",
+      "openDetail": "Open & submit",
+      "instructionsTitle": "Instructions",
+      "attachmentLabel": "Instructor attachment",
+      "answerLabel": "Your response",
+      "answerPlaceholder": "Write your assignment response…",
+      "fileLabel": "Attach file (optional)",
+      "submitBtn": "Submit homework",
+      "submittedSuccess": "Homework submitted successfully.",
+      "feedbackTitle": "Instructor feedback",
+      "lateNotice": "Deadline has passed; your submission will be marked as late."
+    },
+    "progress": {
+      "eyebrow": "Analytics",
+      "title": "My progress",
+      "subtitle": "CEFR level, skill breakdown, weak areas, and instructor evaluations",
+      "cefrCard": "Current CEFR level",
+      "goalCard": "Learning goal",
+      "scoreCard": "Average evaluation",
+      "sessionsCard": "Completed classes",
+      "attendanceCard": "Attendance summary",
+      "skillsTitle": "Language skills progression",
+      "skillsSubtitle": "Assessment across 6 core language skills",
+      "skills": {
+        "speaking": "Speaking",
+        "listening": "Listening",
+        "reading": "Reading",
+        "writing": "Writing",
+        "grammar": "Grammar",
+        "vocabulary": "Vocabulary"
+      },
+      "weakAreasTitle": "Weak areas & recommended practice",
+      "weakAreasSubtitle": "Flagged by your instructors for targeted improvement",
+      "weakAreasEmpty": "No active weak areas recorded.",
+      "severity": {
+        "high": "High priority",
+        "medium": "Medium priority",
+        "low": "Low priority"
+      },
+      "practiceToggleDone": "Mark practiced",
+      "practiceToggleUndo": "Reopen practice",
+      "evaluationsTitle": "Evaluation history",
+      "evaluationsEmpty": "No periodic evaluations recorded yet.",
+      "topicsLabel": "Topics covered"
+    },
+    "profileExtra": {
+      "timezone": "Timezone",
+      "dateOfBirth": "Date of birth",
+      "bio": "Full teaching bio",
+      "bioPlaceholder": "Describe your background, certifications, and teaching style…",
+      "completionMeter": "Profile completion"
     }
   }
 }

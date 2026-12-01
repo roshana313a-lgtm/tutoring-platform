@@ -498,7 +498,254 @@
       "submitting": "در حال ارسال…",
       "required": "موضوع و توضیحات را کامل بنویسید.",
       "success": "شکایت شما ثبت شد. مدیر مؤسسه به‌زودی بررسی می‌کند.",
-      "hint": "پاسخ مدیر در همین پنل به شما اطلاع داده می‌شود."
+      "hint": "پاسخ مدیر در همین پنل به شما اطلاع داده می‌شود.",
+      "historyTitle": "تیکت‌های من",
+      "historySubtitle": "پیگیری وضعیت شکایت‌ها و درخواست‌های ثبت‌شده شما",
+      "historyEmpty": "هنوز تیکتی ثبت نکرده‌اید.",
+      "statusOpen": "باز",
+      "statusInProgress": "در حال بررسی",
+      "statusResolved": "حل شد"
+    }
+  },
+  "topbar": {
+    "notificationsTitle": "مرکز اعلان‌ها",
+    "notificationsEmpty": "اعلان جدیدی وجود ندارد.",
+    "markAllRead": "خواندن همه",
+    "searchResultsEmpty": "نتیجه‌ای یافت نشد.",
+    "searchHint": "بین صفحات پنل یا مدرسان جستجو کنید",
+    "profileMenu": {
+      "profile": "پروفایل من",
+      "settings": "تنظیمات حساب",
+      "logout": "خروج از حساب"
+    }
+  },
+  "student": {
+    "dashboard": {
+      "bookAction": "رزرو جلسه جدید",
+      "completionTitle": "تکمیل پروفایل زبان‌آموز",
+      "completionPercent": "{percent}٪ تکمیل شده",
+      "completionCta": "ویرایش پروفایل",
+      "steps": {
+        "name": "نام و نام خانوادگی",
+        "phone": "شماره تماس",
+        "avatar": "تصویر پروفایل",
+        "learning": "سطح و هدف یادگیری"
+      },
+      "nextClassTitle": "جلسه پیش‌رو",
+      "nextClassEmptyTitle": "هنوز جلسه‌ای رزرو نکرده‌اید",
+      "nextClassEmptyHint": "اولین کلاس آزمایشی یا عادی خود را با مدرسان تأییدشده رزرو کنید.",
+      "nextClassEmptyCta": "اولین کلاس آزمایشی خود را رزرو کنید",
+      "trialTag": "جلسه آزمایشی",
+      "joinLobby": "ورود و تست جلسه",
+      "viewClasses": "همه کلاس‌ها",
+      "homeworkQuickTitle": "تکالیف نیازمند ارسال",
+      "homeworkQuickEmpty": "همه تکالیف خود را تحویل داده‌اید.",
+      "viewHomework": "مدیریت تکالیف",
+      "weakAreasAlert": "{count} نقطه ضعف فعال برای تمرین دارید",
+      "viewProgress": "مشاهده مسیر پیشرفت"
+    },
+    "discovery": {
+      "allLanguages": "همه زبان‌ها",
+      "favoritesOnly": "فقط علاقه‌مندی‌ها",
+      "sortLabel": "مرتب‌سازی",
+      "sortDefault": "پیشنهادی",
+      "sortRating": "بالاترین امتیاز",
+      "sortPriceAsc": "ارزان‌ترین",
+      "sortPriceDesc": "گران‌ترین",
+      "sortExperience": "بیشترین سابقه",
+      "compare": "مقایسه",
+      "compareLimit": "حداکثر ۳ مدرس قابل مقایسه هم‌زمان هستند.",
+      "compareTrayTitle": "{count} مدرس برای مقایسه انتخاب شده",
+      "compareOpen": "مقایسه کنار هم",
+      "compareClear": "پاک کردن",
+      "compareModalTitle": "مقایسه مدرسان",
+      "favoriteAdd": "افزودن به علاقه‌مندی‌ها",
+      "favoriteRemove": "حذف از علاقه‌مندی‌ها",
+      "favoriteAdded": "مدرس به فهرست علاقه‌مندی‌ها اضافه شد.",
+      "favoriteRemoved": "مدرس از فهرست علاقه‌مندی‌ها حذف شد.",
+      "nextSlot": "نزدیک‌ترین زمان آزاد",
+      "noSlot": "زمان آزاد ثبت نشده",
+      "reviewsCount": "({count} نظر)"
+    },
+    "booking": {
+      "calendarTitle": "تقویم زمان‌های آزاد مدرس",
+      "timezoneLabel": "منطقه زمانی نمایش: {tz}",
+      "noSlots": "در هفته پیش‌رو زمان آزادی برای رزرو وجود ندارد.",
+      "slotBooked": "رزروشده",
+      "slotAvailable": "آزاد",
+      "drawerTitle": "جزئیات رزرو جلسه",
+      "selectSlotPrompt": "یک بازه زمانی آزاد از تقویم انتخاب کنید.",
+      "selectedSlot": "زمان انتخاب‌شده",
+      "trialOption": "رزرو به عنوان جلسه آزمایشی (Trial)",
+      "noteLabel": "یادداشت برای مدرس (اختیاری)",
+      "notePlaceholder": "موضوع یا هدف خود برای این جلسه را بنویسید…",
+      "policyNotice": "لغو رایگان تا ۲۴ ساعت قبل از شروع جلسه امکان‌پذیر است.",
+      "submitting": "در حال ثبت رزرو…",
+      "success": "کلاس شما با موفقیت رزرو شد!",
+      "goToClasses": "مشاهده در کلاس‌های من",
+      "conflict": "این بازه زمانی هم‌اکنون رزرو شده یا با جلسه دیگری تداخل دارد.",
+      "reviewsTitle": "نظرات زبان‌آموزان",
+      "reviewsEmpty": "هنوز نظری برای این مدرس ثبت نشده است."
+    },
+    "classes": {
+      "eyebrow": "برنامه کلاسی",
+      "title": "کلاس‌های من",
+      "subtitle": "مدیریت جلسات پیش‌رو، ورود به کلاس آنلاین، جزوات و ثبت نظر",
+      "tabs": {
+        "upcoming": "پیش‌رو",
+        "past": "گذشته",
+        "cancelled": "لغو شده"
+      },
+      "emptyUpcoming": "کلاس پیش‌رویی ندارید. برای رزرو وقت جدید به صفحه کشف مدرس بروید.",
+      "emptyPast": "هنوز جلسه تکمیل‌شده‌ای در سوابق شما وجود ندارد.",
+      "emptyCancelled": "هیچ جلسه لغوشده‌ای وجود ندارد.",
+      "discoverCta": "یافتن مدرس و رزرو",
+      "status": {
+        "scheduled": "برنامه‌ریزی شده",
+        "ready": "آماده ورود",
+        "in_progress": "در حال برگزاری",
+        "completed": "تکمیل‌شده",
+        "cancelled": "لغو شده"
+      },
+      "attendance": {
+        "pending": "ثبت نشده",
+        "present": "حاضر",
+        "late": "با تأخیر",
+        "absent": "غایب",
+        "excused": "غیبت موجه"
+      },
+      "actions": {
+        "preJoin": "ورود به کلاس آنلاین",
+        "reschedule": "تغییر زمان",
+        "cancel": "لغو جلسه",
+        "materials": "جزوات و ضبط",
+        "review": "ثبت امتیاز و نظر",
+        "dispute": "اعتراض به حضور و غیاب"
+      },
+      "preJoinModal": {
+        "title": "بررسی تجهیزات پیش از ورود به کلاس",
+        "subtitle": "پیش از ورود به اتاق جلسه، میکروفون، دوربین و اتصال خود را بررسی کنید.",
+        "micLabel": "میکروفون",
+        "camLabel": "دوربین",
+        "netLabel": "پایداری شبکه",
+        "ready": "آماده و متصل",
+        "fallback": "دسترسی مرورگر محدود است (شبیه‌ساز آماده)",
+        "enterRoom": "ورود به اتاق کلاس"
+      },
+      "classroomModal": {
+        "title": "اتاق کلاس آنلاین",
+        "withInstructor": "جلسه با {name}",
+        "liveBadge": "جلسه زنده",
+        "notesLabel": "یادداشت‌های جلسه شما",
+        "notesPlaceholder": "نکات مهم و واژگان جدید این جلسه را یادداشت کنید…",
+        "micToggle": "میکروفون",
+        "camToggle": "دوربین",
+        "completeSession": "پایان و تکمیل جلسه"
+      },
+      "rescheduleModal": {
+        "title": "تغییر زمان جلسه",
+        "subtitle": "یک زمان آزاد دیگر را از تقویم مدرس انتخاب کنید.",
+        "confirm": "تأیید تغییر زمان",
+        "noSlots": "زمان آزاد دیگری در دسترس نیست."
+      },
+      "materialsModal": {
+        "title": "منابع آموزشی و فایل ضبط جلسه",
+        "recording": "ویدیوی ضبط‌شده جلسه",
+        "recordingReady": "فایل ضبط آماده مشاهده است",
+        "noRecording": "فایل ضبط هنوز منتشر نشده است.",
+        "empty": "جزوه‌ای برای این جلسه ثبت نشده است."
+      },
+      "reviewModal": {
+        "title": "امتیازدهی و ثبت نظر",
+        "ratingLabel": "امتیاز شما (از ۵)",
+        "commentLabel": "نظر شما درباره کیفیت تدریس",
+        "commentPlaceholder": "تجربه خود از این جلسه را بنویسید…",
+        "submit": "ثبت نظر"
+      },
+      "disputeModal": {
+        "title": "ثبت اعتراض به وضعیت حضور و غیاب",
+        "reasonPlaceholder": "توضیح دهید چرا وضعیت حضور ثبت‌شده صحیح نیست…",
+        "submit": "ارسال درخواست بررسی"
+      },
+      "messages": {
+        "cancelled": "جلسه لغو شد و زمان آن آزاد گردید.",
+        "rescheduled": "زمان جلسه با موفقیت تغییر یافت.",
+        "completed": "جلسه تکمیل شد. اکنون می‌توانید نظر خود را ثبت کنید.",
+        "reviewed": "نظر شما با موفقیت ثبت شد.",
+        "disputed": "درخواست بررسی حضور و غیاب ثبت شد."
+      }
+    },
+    "homework": {
+      "eyebrow": "تمرین‌ها",
+      "title": "تکالیف من",
+      "subtitle": "مشاهده دستورالعمل تکالیف، ارسال پاسخ و دریافت بازخورد مدرس",
+      "tabs": {
+        "all": "همه",
+        "pending": "در انتظار ارسال",
+        "submitted": "ارسال‌شده",
+        "graded": "نمره‌داده‌شده",
+        "overdue": "سررسید گذشته"
+      },
+      "status": {
+        "published": "در انتظار ارسال",
+        "submitted": "ارسال‌شده",
+        "late_submitted": "ارسال با تأخیر",
+        "graded": "نمره‌داده‌شده",
+        "overdue": "سررسید گذشته"
+      },
+      "empty": "تکلیفی در این بخش وجود ندارد.",
+      "dueAt": "مهلت ارسال: {date}",
+      "gradeLabel": "نمره: {grade} از {max}",
+      "openDetail": "مشاهده و ارسال",
+      "instructionsTitle": "شرح تکلیف",
+      "attachmentLabel": "فایل راهنمای مدرس",
+      "answerLabel": "پاسخ شما",
+      "answerPlaceholder": "پاسخ یا متن تمرین خود را بنویسید…",
+      "fileLabel": "پیوست فایل (اختیاری)",
+      "submitBtn": "ارسال تکلیف",
+      "submittedSuccess": "تکلیف شما با موفقیت ارسال شد.",
+      "feedbackTitle": "بازخورد مدرس",
+      "lateNotice": "مهلت مقرر گذشته است؛ ارسال شما با برچسب «ارسال با تأخیر» ثبت می‌شود."
+    },
+    "progress": {
+      "eyebrow": "تحلیل یادگیری",
+      "title": "پیشرفت من",
+      "subtitle": "سطح زبانی، نمودار مهارت‌ها، نقاط ضعف و ارزیابی‌های مدرس",
+      "cefrCard": "سطح فعلی CEFR",
+      "goalCard": "هدف یادگیری",
+      "scoreCard": "میانگین ارزیابی",
+      "sessionsCard": "جلسات تکمیل‌شده",
+      "attendanceCard": "آمار حضور",
+      "skillsTitle": "نمودار رشد مهارت‌های زبان",
+      "skillsSubtitle": "ارزیابی ۶ مهارت کلیدی بر اساس جلسات و تکالیف",
+      "skills": {
+        "speaking": "مکالمه (Speaking)",
+        "listening": "شنیداری (Listening)",
+        "reading": "خواندن (Reading)",
+        "writing": "نگارش (Writing)",
+        "grammar": "گرامر (Grammar)",
+        "vocabulary": "واژگان (Vocabulary)"
+      },
+      "weakAreasTitle": "نقاط ضعف و تمرین‌های پیشنهادی",
+      "weakAreasSubtitle": "موارد علامت‌گذاری‌شده توسط مدرس برای تمرکز بیشتر",
+      "weakAreasEmpty": "نقطه ضعفی برای شما ثبت نشده است.",
+      "severity": {
+        "high": "اولویت بالا",
+        "medium": "اولویت متوسط",
+        "low": "اولویت کم"
+      },
+      "practiceToggleDone": "تمرین انجام شد",
+      "practiceToggleUndo": "برگشت به در حال تمرین",
+      "evaluationsTitle": "تاریخچه ارزیابی‌های دوره‌ای",
+      "evaluationsEmpty": "هنوز ارزیابی دوره‌ای توسط مدرس ثبت نشده است.",
+      "topicsLabel": "مباحث پوشش‌داده‌شده"
+    },
+    "profileExtra": {
+      "timezone": "منطقه زمانی (Timezone)",
+      "dateOfBirth": "تاریخ تولد",
+      "bio": "بیوگرافی کامل تدریس",
+      "bioPlaceholder": "سوابق، گواهینامه‌ها و روش تدریس خود را شرح دهید…",
+      "completionMeter": "میزان تکمیل پروفایل"
     }
   }
 }

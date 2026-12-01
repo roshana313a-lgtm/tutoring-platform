@@ -1,21 +1,45 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { LifeBuoy, Send } from 'lucide-vue-next'
+import { LifeBuoy, Send, Ticket } from 'lucide-vue-next'
 
+import { formatDate } from '../../../i18n/format'
+import { useToast } from '../../../shared/ui/useToast'
 import {
   COMPLAINT_DESCRIPTION_MAX,
   COMPLAINT_SUBJECT_MAX,
+  fetchMyComplaints,
   submitComplaint,
+  type Complaint,
+  type ComplaintStatus,
 } from '../api/complaints'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const toast = useToast()
 
 const subject = ref('')
 const description = ref('')
 const submitting = ref(false)
 const error = ref('')
 const success = ref('')
+const myTickets = ref<Complaint[]>([])
+
+function statusLabel(status: ComplaintStatus): string {
+  if (status === 'in_progress') return t('support.page.statusInProgress')
+  if (status === 'resolved') return t('support.page.statusResolved')
+  return t('support.page.statusOpen')
+}
+
+async function loadMyTickets(): Promise<void> {
+  try {
+    const list = await fetchMyComplaints()
+    if (Array.isArray(list)) {
+      myTickets.value = list
+    }
+  } catch {
+    // Silent fallback when endpoint is unavailable in isolated unit tests
+  }
+}
 
 async function handleSubmit(): Promise<void> {
   error.value = ''
@@ -30,8 +54,12 @@ async function handleSubmit(): Promise<void> {
 
   submitting.value = true
   try {
-    await submitComplaint({ subject: trimmedSubject, description: trimmedDescription })
+    const created = await submitComplaint({ subject: trimmedSubject, description: trimmedDescription })
+    if (created && created.id) {
+      myTickets.value = [created, ...myTickets.value]
+    }
     success.value = t('support.page.success')
+    toast.success(t('support.page.success'))
     subject.value = ''
     description.value = ''
   } catch {
@@ -40,6 +68,10 @@ async function handleSubmit(): Promise<void> {
     submitting.value = false
   }
 }
+
+onMounted(() => {
+  void loadMyTickets()
+})
 </script>
 
 <template>
@@ -98,6 +130,35 @@ async function handleSubmit(): Promise<void> {
         <p class="hint">{{ t('support.page.hint') }}</p>
       </div>
     </form>
+
+    <section class="panel" data-test="support-history">
+      <header class="history-head">
+        <div>
+          <h3>
+            <Ticket :size="17" />
+            {{ t('support.page.historyTitle') }}
+          </h3>
+          <p class="history-sub">{{ t('support.page.historySubtitle') }}</p>
+        </div>
+      </header>
+
+      <p v-if="myTickets.length === 0" class="history-empty" data-test="support-history-empty">
+        {{ t('support.page.historyEmpty') }}
+      </p>
+
+      <ul v-else class="ticket-list">
+        <li v-for="ticket in myTickets" :key="ticket.id" class="ticket-item" data-test="my-ticket">
+          <div class="ticket-top">
+            <strong>{{ ticket.subject }}</strong>
+            <span class="ticket-status" :class="`is-${ticket.status}`">
+              {{ statusLabel(ticket.status) }}
+            </span>
+          </div>
+          <p class="ticket-desc">{{ ticket.description }}</p>
+          <span class="ticket-date">{{ formatDate(ticket.created_at, locale) }}</span>
+        </li>
+      </ul>
+    </section>
   </section>
 </template>
 
@@ -262,5 +323,90 @@ async function handleSubmit(): Promise<void> {
   margin: 0;
   color: var(--text-muted);
   font-size: var(--font-size-xs);
+}
+
+.history-head h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--primary);
+  font-size: var(--font-size-body);
+}
+
+.history-sub {
+  margin: 4px 0 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+}
+
+.history-empty {
+  margin: 0;
+  padding: 20px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+  text-align: center;
+}
+
+.ticket-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ticket-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+
+.ticket-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ticket-status {
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.ticket-status.is-open {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.ticket-status.is-in_progress {
+  background: var(--primary-light);
+  color: var(--primary);
+}
+
+.ticket-status.is-resolved {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.ticket-desc {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+  line-height: 1.7;
+}
+
+.ticket-date {
+  color: var(--text-muted);
+  font-size: 11px;
 }
 </style>

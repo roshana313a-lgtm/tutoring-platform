@@ -5,6 +5,8 @@ import { useField, useForm } from 'vee-validate'
 import { toTypedSchema } from '@vee-validate/zod'
 import { z } from 'zod'
 
+import { formatNumber } from '../../../i18n/format'
+import { useToast } from '../../../shared/ui/useToast'
 import BaseBanner from '../../auth/components/BaseBanner.vue'
 import { useAuthStore } from '../../auth/stores/useAuthStore'
 import type { ProfileUpdatePayload } from '../../auth/api/auth'
@@ -12,13 +14,23 @@ import { resolveMediaUrl } from '../../../shared/api/media'
 import { uploadAvatar } from '../api/avatar'
 
 const auth = useAuthStore()
-const { t } = useI18n()
+const toast = useToast()
+const { t, locale } = useI18n()
 
 const role = computed(() => auth.user?.role ?? 'student')
 const isStudent = computed(() => role.value === 'student')
 const isInstructor = computed(() => role.value === 'instructor')
 
 const MAX_SUMMARY = 200
+
+const TIMEZONE_OPTIONS = [
+  'Asia/Tehran',
+  'UTC',
+  'Europe/London',
+  'Europe/Berlin',
+  'Asia/Dubai',
+  'America/New_York',
+]
 
 const LEVEL_OPTIONS = [
   { value: 'beginner', labelKey: 'profile.levels.beginner' },
@@ -54,6 +66,8 @@ const profileSchema = z.object({
     .min(1, t('validation.fullNameRequired'))
     .max(255, t('validation.fullNameMax')),
   phone_number: z.string().trim().max(50, t('validation.phoneMax')),
+  timezone: z.string().max(64),
+  date_of_birth: z.string().max(20),
   current_level: z.string().max(64, t('validation.levelInvalid')),
   learning_goal: z.string().max(1000, t('validation.goalMax')),
   hourly_rate: z.coerce
@@ -65,18 +79,22 @@ const profileSchema = z.object({
   short_summary: z
     .string()
     .max(MAX_SUMMARY, t('validation.summaryMax')),
+  bio: z.string().max(5000),
 })
 
 function initialValues() {
   return {
     full_name: auth.user?.full_name ?? '',
     phone_number: auth.user?.phone_number ?? '',
+    timezone: auth.user?.timezone || 'Asia/Tehran',
+    date_of_birth: auth.user?.date_of_birth ?? '',
     current_level: auth.user?.current_level || 'beginner',
     learning_goal: auth.user?.learning_goal ?? '',
     hourly_rate: auth.user?.hourly_rate ?? 0,
     teaching_languages: auth.user?.teaching_languages ?? [],
     education_level: auth.user?.education_level ?? '',
     short_summary: auth.user?.short_summary ?? '',
+    bio: auth.user?.bio ?? '',
   }
 }
 
@@ -87,6 +105,8 @@ const { handleSubmit, resetForm } = useForm({
 
 const { value: fullName, errorMessage: fullNameError } = useField<string>('full_name')
 const { value: phoneNumber } = useField<string>('phone_number')
+const { value: timezone } = useField<string>('timezone')
+const { value: dateOfBirth } = useField<string>('date_of_birth')
 const { value: currentLevel } = useField<string>('current_level')
 const { value: learningGoal } = useField<string>('learning_goal')
 const { value: hourlyRate, errorMessage: hourlyRateError } = useField<string | number>(
@@ -95,6 +115,7 @@ const { value: hourlyRate, errorMessage: hourlyRateError } = useField<string | n
 const { value: teachingLanguages } = useField<string[]>('teaching_languages')
 const { value: educationLevel } = useField<string>('education_level')
 const { value: shortSummary, errorMessage: summaryError } = useField<string>('short_summary')
+const { value: bio } = useField<string>('bio')
 
 const avatarUrl = ref(auth.user?.avatar_url ?? '')
 const avatarPreview = ref(resolveMediaUrl(auth.user?.avatar_url))
@@ -103,6 +124,18 @@ const avatarError = ref('')
 let previewObjectUrl: string | null = null
 
 const summaryLength = computed(() => String(shortSummary.value ?? '').length)
+
+const completionPercent = computed(() => {
+  const checks = [
+    Boolean(fullName.value?.trim()),
+    Boolean(phoneNumber.value?.trim()),
+    Boolean(avatarUrl.value),
+    isStudent.value ? Boolean(learningGoal.value?.trim()) : true,
+    isInstructor.value ? Boolean(shortSummary.value?.trim()) : true,
+  ]
+  const done = checks.filter(Boolean).length
+  return Math.round((done / checks.length) * 100)
+})
 
 const formError = ref('')
 const successMessage = ref('')
@@ -177,7 +210,9 @@ const onSubmit = handleSubmit(async (values) => {
   const payload: ProfileUpdatePayload = {
     full_name: values.full_name,
     phone_number: values.phone_number,
+    timezone: values.timezone || 'Asia/Tehran',
   }
+  if (values.date_of_birth) payload.date_of_birth = values.date_of_birth
   if (avatarUrl.value) payload.avatar_url = avatarUrl.value
 
   if (isStudent.value) {
@@ -190,11 +225,13 @@ const onSubmit = handleSubmit(async (values) => {
     payload.teaching_languages = values.teaching_languages
     payload.education_level = values.education_level
     payload.short_summary = values.short_summary
+    if (values.bio) payload.bio = values.bio
   }
 
   try {
     await auth.updateProfile(payload)
     successMessage.value = t('profile.saved')
+    toast.success(t('profile.saved'))
   } catch {
     formError.value = t('errors.profileSave')
   } finally {
@@ -213,6 +250,16 @@ const onSubmit = handleSubmit(async (values) => {
       </div>
       <span class="role-chip">{{ auth.user?.role ? t(`roles.${auth.user.role}`) : '—' }}</span>
     </header>
+
+    <div class="completion-strip" data-test="profile-completion-meter">
+      <div class="completion-meta">
+        <span>{{ t('student.profileExtra.completionMeter') }}</span>
+        <strong>{{ formatNumber(completionPercent, locale) }}%</strong>
+      </div>
+      <div class="completion-track">
+        <div class="completion-fill" :style="{ width: `${completionPercent}%` }"></div>
+      </div>
+    </div>
 
     <form class="profile-card" data-test="profile-form" @submit="onSubmit">
       <BaseBanner v-if="successMessage" variant="success" :message="successMessage" />
@@ -275,6 +322,18 @@ const onSubmit = handleSubmit(async (values) => {
             autocomplete="tel"
             :placeholder="t('profile.phonePlaceholder')"
           />
+        </label>
+
+        <label class="field">
+          <span class="field-label">{{ t('student.profileExtra.timezone') }}</span>
+          <select v-model="timezone" data-test="timezone">
+            <option v-for="tz in TIMEZONE_OPTIONS" :key="tz" :value="tz">{{ tz }}</option>
+          </select>
+        </label>
+
+        <label class="field">
+          <span class="field-label">{{ t('student.profileExtra.dateOfBirth') }}</span>
+          <input v-model="dateOfBirth" data-test="date-of-birth" type="date" />
         </label>
       </div>
 
@@ -372,6 +431,16 @@ const onSubmit = handleSubmit(async (values) => {
           </span>
           <span v-if="summaryError" class="field-error" role="alert">{{ summaryError }}</span>
         </label>
+
+        <label class="field">
+          <span class="field-label">{{ t('student.profileExtra.bio') }}</span>
+          <textarea
+            v-model="bio"
+            data-test="instructor-bio"
+            rows="4"
+            :placeholder="t('student.profileExtra.bioPlaceholder')"
+          ></textarea>
+        </label>
       </template>
 
       <div class="form-actions">
@@ -387,7 +456,7 @@ const onSubmit = handleSubmit(async (values) => {
 .profile-page {
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: 20px;
 }
 
 .profile-header {
@@ -427,6 +496,41 @@ const onSubmit = handleSubmit(async (values) => {
   font-size: var(--font-size-sm);
   font-weight: 600;
   white-space: nowrap;
+}
+
+.completion-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px 22px;
+  background: var(--card-bg);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+}
+
+.completion-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+}
+
+.completion-meta strong {
+  color: var(--primary);
+}
+
+.completion-track {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.completion-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--primary), var(--primary-hover));
+  transition: width 0.25s ease;
 }
 
 .profile-card {

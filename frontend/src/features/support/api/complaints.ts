@@ -29,6 +29,10 @@ export function submitComplaint(payload: ComplaintPayload): Promise<Complaint> {
   return http.post<Complaint>('/api/v1/complaints', payload)
 }
 
+export function fetchMyComplaints(): Promise<Complaint[]> {
+  return http.get<Complaint[]>('/api/v1/complaints/mine')
+}
+
 export function fetchComplaints(): Promise<AdminComplaint[]> {
   return http.get<AdminComplaint[]>('/api/v1/admin/complaints')
 }

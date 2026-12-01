@@ -1,19 +1,21 @@
 <script setup lang="ts">
-import { computed, type Component } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
 import {
   Bell,
   BookOpen,
-  Globe,
   CalendarDays,
   ChartNoAxesColumn,
+  CheckCheck,
   ChevronDown,
   ClipboardCheck,
   ClipboardList,
+  Globe,
   GraduationCap,
   LayoutDashboard,
   LifeBuoy,
+  LogOut,
   MessagesSquare,
   Search,
   Settings,
@@ -25,6 +27,14 @@ import {
 import { useAuthStore } from '../../auth/stores/useAuthStore'
 import { resolveMediaUrl } from '../../../shared/api/media'
 import { setAppLocale, SUPPORTED_LOCALES, type AppLocale } from '../../../i18n'
+import { formatDate } from '../../../i18n/format'
+import ToastContainer from '../../../shared/ui/ToastContainer.vue'
+import {
+  fetchNotifications,
+  markAllNotificationsRead,
+  markNotificationRead,
+  type NotificationItem,
+} from '../../student/api/student'
 import { dashboardRouteName } from '../roleDashboard'
 
 interface MenuItem {
@@ -37,6 +47,13 @@ const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 const { t, locale } = useI18n()
+
+const searchQuery = ref('')
+const searchOpen = ref(false)
+const searchInputRef = ref<HTMLInputElement | null>(null)
+const notificationsOpen = ref(false)
+const userMenuOpen = ref(false)
+const notifications = ref<NotificationItem[]>([])
 
 const studentMenu: MenuItem[] = [
   { labelKey: 'nav.instructorSearch', to: { name: 'dashboard-student-discover' }, icon: Search },
@@ -106,11 +123,14 @@ const displayName = computed(() => {
 })
 
 const avatarInitial = computed(() => displayName.value.charAt(0).toUpperCase())
-
 const avatarSrc = computed(() => resolveMediaUrl(auth.user?.avatar_url))
 
 const settingsRouteName = computed(() =>
   auth.user?.role === 'admin' ? 'dashboard-admin-settings' : 'dashboard-settings',
+)
+
+const topbarSettingsTarget = computed(() =>
+  auth.user?.role === 'admin' ? { name: 'dashboard-admin-settings' } : { name: 'profile' },
 )
 
 const pageTitle = computed(() => {
@@ -122,15 +142,132 @@ const languages = computed(() =>
   SUPPORTED_LOCALES.map((value) => ({ value, label: t(`layout.languages.${value}`) })),
 )
 
+const unreadCount = computed(() => notifications.value.filter((n) => !n.is_read).length)
+
+const searchResults = computed(() => {
+  const term = searchQuery.value.trim().toLowerCase()
+  const items = menuItems.value.map((item) => ({
+    label: t(item.labelKey),
+    to: item.to,
+    icon: item.icon,
+  }))
+  if (!term) return items
+  return items.filter((item) => item.label.toLowerCase().includes(term))
+})
+
 function changeLocale(event: Event): void {
   const next = (event.target as HTMLSelectElement).value as AppLocale
   setAppLocale(next)
 }
 
 async function logout(): Promise<void> {
+  userMenuOpen.value = false
   auth.logout()
   await router.push('/login')
 }
+
+function goToSettings(): void {
+  userMenuOpen.value = false
+  notificationsOpen.value = false
+  void router.push(topbarSettingsTarget.value)
+}
+
+function selectSearchResult(to: RouteLocationRaw): void {
+  searchOpen.value = false
+  searchQuery.value = ''
+  void router.push(to)
+}
+
+function handleSearchKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Enter' && searchResults.value.length > 0) {
+    event.preventDefault()
+    selectSearchResult(searchResults.value[0]!.to)
+  } else if (event.key === 'Escape') {
+    searchOpen.value = false
+  }
+}
+
+function toggleNotifications(): void {
+  userMenuOpen.value = false
+  searchOpen.value = false
+  notificationsOpen.value = !notificationsOpen.value
+  if (notificationsOpen.value) {
+    void loadNotifications()
+  }
+}
+
+function toggleUserMenu(): void {
+  notificationsOpen.value = false
+  searchOpen.value = false
+  userMenuOpen.value = !userMenuOpen.value
+}
+
+async function loadNotifications(): Promise<void> {
+  if (!auth.token && !auth.user) return
+  try {
+    const data = await fetchNotifications()
+    if (Array.isArray(data)) {
+      notifications.value = data
+    }
+  } catch {
+    // Keep layout clean in isolated test environments or offline states
+  }
+}
+
+async function handleNotificationClick(item: NotificationItem): Promise<void> {
+  notificationsOpen.value = false
+  if (!item.is_read) {
+    item.is_read = true
+    try {
+      await markNotificationRead(item.id)
+    } catch {
+      // ignore
+    }
+  }
+  if (item.link) {
+    void router.push(item.link)
+  }
+}
+
+async function handleMarkAllRead(): Promise<void> {
+  notifications.value = notifications.value.map((n) => ({ ...n, is_read: true }))
+  try {
+    await markAllNotificationsRead()
+  } catch {
+    // ignore
+  }
+}
+
+function handleGlobalKeydown(event: KeyboardEvent): void {
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+    event.preventDefault()
+    searchInputRef.value?.focus()
+    searchOpen.value = true
+  }
+}
+
+function handleDocumentClick(event: MouseEvent): void {
+  const target = event.target as HTMLElement | null
+  if (!target) return
+  if (!target.closest('.search-wrapper')) searchOpen.value = false
+  if (!target.closest('.notifications-wrapper')) notificationsOpen.value = false
+  if (!target.closest('.user-menu-wrapper')) userMenuOpen.value = false
+}
+
+onMounted(() => {
+  void loadNotifications()
+  if (typeof window !== 'undefined') {
+    window.addEventListener('keydown', handleGlobalKeydown)
+    document.addEventListener('click', handleDocumentClick)
+  }
+})
+
+onBeforeUnmount(() => {
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('keydown', handleGlobalKeydown)
+    document.removeEventListener('click', handleDocumentClick)
+  }
+})
 </script>
 
 <template>
@@ -191,28 +328,104 @@ async function logout(): Promise<void> {
         </div>
 
         <div class="topbar-actions">
-          <label class="global-search">
-            <Search :size="17" aria-hidden="true" />
-            <input
-              type="search"
-              :aria-label="t('layout.searchAria')"
-              :placeholder="t('layout.searchPlaceholder')"
-            />
-            <kbd>⌘K</kbd>
-          </label>
+          <div class="search-wrapper">
+            <label class="global-search">
+              <Search :size="17" aria-hidden="true" />
+              <input
+                ref="searchInputRef"
+                v-model="searchQuery"
+                type="search"
+                :aria-label="t('layout.searchAria')"
+                :placeholder="t('layout.searchPlaceholder')"
+                data-test="topbar-search"
+                @focus="searchOpen = true"
+                @keydown="handleSearchKeydown"
+              />
+              <kbd>⌘K</kbd>
+            </label>
 
-          <button type="button" class="icon-button" :aria-label="t('layout.settingsAria')" data-test="topbar-settings">
-            <Settings :size="19" />
-          </button>
+            <div v-if="searchOpen" class="popover search-popover" data-test="search-popover">
+              <p class="popover-hint">{{ t('topbar.searchHint') }}</p>
+              <ul v-if="searchResults.length > 0" class="search-list">
+                <li v-for="item in searchResults" :key="item.label">
+                  <button
+                    type="button"
+                    class="search-item"
+                    @click="selectSearchResult(item.to)"
+                  >
+                    <component :is="item.icon" :size="15" />
+                    <span>{{ item.label }}</span>
+                  </button>
+                </li>
+              </ul>
+              <p v-else class="popover-empty">{{ t('topbar.searchResultsEmpty') }}</p>
+            </div>
+          </div>
 
           <button
             type="button"
             class="icon-button"
-            :aria-label="t('layout.notificationsAria')"
-            data-test="topbar-notifications"
+            :aria-label="t('layout.settingsAria')"
+            data-test="topbar-settings"
+            @click="goToSettings"
           >
-            <Bell :size="19" />
+            <Settings :size="19" />
           </button>
+
+          <div class="notifications-wrapper">
+            <button
+              type="button"
+              class="icon-button"
+              :aria-label="t('layout.notificationsAria')"
+              data-test="topbar-notifications"
+              @click="toggleNotifications"
+            >
+              <Bell :size="19" />
+              <span v-if="unreadCount > 0" class="notif-badge" data-test="notifications-badge">
+                {{ unreadCount }}
+              </span>
+            </button>
+
+            <div
+              v-if="notificationsOpen"
+              class="popover notifications-popover"
+              data-test="notifications-popover"
+            >
+              <div class="popover-head">
+                <strong>{{ t('topbar.notificationsTitle') }}</strong>
+                <button
+                  v-if="unreadCount > 0"
+                  type="button"
+                  class="mark-all-btn"
+                  @click="handleMarkAllRead"
+                >
+                  <CheckCheck :size="14" />
+                  {{ t('topbar.markAllRead') }}
+                </button>
+              </div>
+              <div v-if="notifications.length === 0" class="popover-empty">
+                {{ t('topbar.notificationsEmpty') }}
+              </div>
+              <ul v-else class="notif-list">
+                <li
+                  v-for="item in notifications"
+                  :key="item.id"
+                  class="notif-item"
+                  :class="{ 'is-unread': !item.is_read }"
+                >
+                  <button
+                    type="button"
+                    class="notif-button"
+                    @click="handleNotificationClick(item)"
+                  >
+                    <span class="notif-title">{{ item.title }}</span>
+                    <span class="notif-body">{{ item.message }}</span>
+                    <span class="notif-time">{{ formatDate(item.created_at, locale) }}</span>
+                  </button>
+                </li>
+              </ul>
+            </div>
+          </div>
 
           <label class="language-switcher" data-test="language-switcher">
             <Globe :size="16" aria-hidden="true" />
@@ -228,16 +441,42 @@ async function logout(): Promise<void> {
             </select>
           </label>
 
-          <div class="user-menu" data-test="topbar-user">
-            <span class="avatar" data-test="topbar-avatar">
-              <img v-if="avatarSrc" :src="avatarSrc" alt="" />
-              <template v-else>{{ avatarInitial }}</template>
-            </span>
-            <div class="user-meta">
-              <span class="user-name">{{ displayName }}</span>
-              <span class="user-role">{{ roleLabel }}</span>
+          <div class="user-menu-wrapper">
+            <button
+              type="button"
+              class="user-menu"
+              data-test="topbar-user"
+              @click="toggleUserMenu"
+            >
+              <span class="avatar" data-test="topbar-avatar">
+                <img v-if="avatarSrc" :src="avatarSrc" alt="" />
+                <template v-else>{{ avatarInitial }}</template>
+              </span>
+              <div class="user-meta">
+                <span class="user-name">{{ displayName }}</span>
+                <span class="user-role">{{ roleLabel }}</span>
+              </div>
+              <ChevronDown :size="16" class="chevron" aria-hidden="true" />
+            </button>
+
+            <div v-if="userMenuOpen" class="popover user-popover" data-test="user-popover">
+              <RouterLink
+                :to="{ name: 'profile' }"
+                class="dropdown-link"
+                @click="userMenuOpen = false"
+              >
+                <UserRound :size="15" />
+                <span>{{ t('topbar.profileMenu.profile') }}</span>
+              </RouterLink>
+              <button type="button" class="dropdown-link" @click="goToSettings">
+                <Settings :size="15" />
+                <span>{{ t('topbar.profileMenu.settings') }}</span>
+              </button>
+              <button type="button" class="dropdown-link is-danger" @click="logout">
+                <LogOut :size="15" />
+                <span>{{ t('topbar.profileMenu.logout') }}</span>
+              </button>
             </div>
-            <ChevronDown :size="16" class="chevron" aria-hidden="true" />
           </div>
 
           <button type="button" class="logout-button" data-test="logout" @click="logout">
@@ -250,6 +489,8 @@ async function logout(): Promise<void> {
         <RouterView />
       </main>
     </div>
+
+    <ToastContainer />
   </div>
 </template>
 
@@ -273,6 +514,13 @@ async function logout(): Promise<void> {
   background: var(--card-bg);
   border-left: 1px solid var(--border);
   box-shadow: var(--shadow);
+}
+
+:global(html[dir='ltr']) .sidebar {
+  right: auto;
+  left: 0;
+  border-left: 0;
+  border-right: 1px solid var(--border);
 }
 
 .sidebar-brand {
@@ -389,10 +637,15 @@ async function logout(): Promise<void> {
   margin-right: 268px;
 }
 
+:global(html[dir='ltr']) .dashboard-shell {
+  margin-right: 0;
+  margin-left: 268px;
+}
+
 .topbar {
   position: sticky;
   top: 0;
-  z-index: 10;
+  z-index: 15;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -445,14 +698,20 @@ h1 {
 .topbar-actions {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
+}
+
+.search-wrapper,
+.notifications-wrapper,
+.user-menu-wrapper {
+  position: relative;
 }
 
 .global-search {
   display: flex;
   align-items: center;
   gap: 8px;
-  width: min(280px, 30vw);
+  width: min(260px, 26vw);
   padding: 8px 12px;
   border: 1px solid var(--border);
   border-radius: 999px;
@@ -513,6 +772,182 @@ h1 {
   color: var(--primary);
 }
 
+.notif-badge {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  display: grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--error);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  z-index: 40;
+  min-width: 240px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card-bg);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.12);
+}
+
+:global(html[dir='ltr']) .popover {
+  left: auto;
+  right: 0;
+}
+
+.search-popover {
+  width: 280px;
+}
+
+.notifications-popover {
+  width: 330px;
+  max-height: 380px;
+  overflow-y: auto;
+}
+
+.user-popover {
+  width: 200px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 6px 8px;
+  border-bottom: 1px solid var(--border);
+  font-size: var(--font-size-xs);
+}
+
+.mark-all-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--primary-light);
+  color: var(--primary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.popover-hint {
+  margin: 0 0 6px;
+  padding: 0 6px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.popover-empty {
+  margin: 0;
+  padding: 16px 8px;
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+  text-align: center;
+}
+
+.search-list,
+.notif-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.search-item,
+.dropdown-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  text-align: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.search-item:hover,
+.dropdown-link:hover {
+  background: var(--primary-light);
+  color: var(--primary);
+}
+
+.dropdown-link.is-danger:hover {
+  background: rgba(185, 28, 28, 0.08);
+  color: var(--error);
+}
+
+.notif-item {
+  border-radius: 8px;
+  transition: background 0.15s ease;
+}
+
+.notif-item.is-unread {
+  background: var(--primary-light);
+}
+
+.notif-button {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  text-align: right;
+  cursor: pointer;
+}
+
+:global(html[dir='ltr']) .notif-button {
+  text-align: left;
+}
+
+.notif-button:hover {
+  background: rgba(31, 111, 92, 0.08);
+}
+
+.notif-title {
+  color: var(--text);
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+}
+
+.notif-body {
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.notif-time {
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
 .language-switcher {
   display: inline-flex;
   align-items: center;
@@ -535,12 +970,6 @@ h1 {
   cursor: pointer;
 }
 
-@media (max-width: 600px) {
-  .language-switcher {
-    padding: 6px 8px;
-  }
-}
-
 .user-menu {
   display: flex;
   align-items: center;
@@ -549,6 +978,13 @@ h1 {
   border: 1px solid var(--border);
   border-radius: 999px;
   background: var(--card-bg);
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color 0.2s ease;
+}
+
+.user-menu:hover {
+  border-color: var(--primary);
 }
 
 .avatar {
@@ -630,7 +1066,7 @@ h1 {
 
 @media (max-width: 1100px) {
   .global-search {
-    width: 200px;
+    width: 190px;
   }
 
   .global-search kbd {
@@ -645,6 +1081,7 @@ h1 {
     height: auto;
     padding: 18px;
     border-left: 0;
+    border-right: 0;
     border-bottom: 1px solid var(--border);
   }
 
@@ -664,6 +1101,7 @@ h1 {
 
   .dashboard-shell {
     margin-right: 0;
+    margin-left: 0;
   }
 
   .topbar {
@@ -671,8 +1109,12 @@ h1 {
     padding: 16px 18px;
   }
 
-  .global-search {
+  .search-wrapper {
     order: 3;
+    width: 100%;
+  }
+
+  .global-search {
     width: 100%;
   }
 
@@ -682,6 +1124,10 @@ h1 {
 }
 
 @media (max-width: 600px) {
+  .language-switcher {
+    padding: 6px 8px;
+  }
+
   .user-meta,
   .chevron,
   .logout-button {

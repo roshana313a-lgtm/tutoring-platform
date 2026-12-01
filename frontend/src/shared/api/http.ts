@@ -94,6 +94,7 @@ export interface Http {
   post<T>(url: string, data?: unknown, config?: AxiosRequestConfig): Promise<T>
   put<T>(url: string, data?: unknown, config?: AxiosRequestConfig): Promise<T>
   patch<T>(url: string, data?: unknown, config?: AxiosRequestConfig): Promise<T>
+  delete<T>(url: string, config?: AxiosRequestConfig): Promise<T>
 }
 
 async function unwrap<T>(execute: () => Promise<{ data: T }>): Promise<T> {
@@ -130,6 +131,11 @@ export const http: Http = {
       config
         ? client.patch<T, { data: T }>(url, data, config)
         : client.patch<T, { data: T }>(url, data),
+    )
+  },
+  delete<T>(url: string, config?: AxiosRequestConfig): Promise<T> {
+    return unwrap(() =>
+      config ? client.delete<T, { data: T }>(url, config) : client.delete<T, { data: T }>(url),
     )
   },
 }
