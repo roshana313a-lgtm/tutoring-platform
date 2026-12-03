@@ -2,6 +2,15 @@ import { http, setStoredToken } from '../../../shared/api/http'
 
 export type Role = 'student' | 'instructor'
 
+export interface TeachingHistoryEntry {
+  id: string
+  title: string
+  institution: string
+  period: string
+  description: string
+  auto_generated?: boolean
+}
+
 export interface User {
   id: string
   email: string
@@ -22,6 +31,10 @@ export interface User {
   hourly_rate?: number
   teaching_languages?: string[]
   learning_goal?: string
+  resume_file_name?: string
+  certifications?: string[]
+  teaching_history?: TeachingHistoryEntry[]
+  rejection_reason?: string | null
 }
 
 export interface ProfileUpdatePayload {
@@ -38,6 +51,9 @@ export interface ProfileUpdatePayload {
   hourly_rate?: number
   teaching_languages?: string[]
   learning_goal?: string
+  resume_file_name?: string
+  certifications?: string[]
+  teaching_history?: TeachingHistoryEntry[]
 }
 
 export interface RegisterPayload {

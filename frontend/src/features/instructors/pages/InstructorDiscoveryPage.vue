@@ -1056,8 +1056,8 @@ onMounted(() => {
   vertical-align: top;
 }
 
-:global(html[dir='ltr']) .compare-table th,
-:global(html[dir='ltr']) .compare-table td {
+html[dir='ltr'] .compare-table th,
+html[dir='ltr'] .compare-table td {
   text-align: left;
 }
 

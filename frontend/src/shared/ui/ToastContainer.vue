@@ -45,7 +45,7 @@ const { toasts, dismiss } = useToast()
   max-width: min(380px, calc(100vw - 32px));
 }
 
-:global(html[dir='ltr']) .toast-stack {
+html[dir='ltr'] .toast-stack {
   left: auto;
   right: 24px;
 }

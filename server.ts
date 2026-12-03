@@ -1,6 +1,7 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import bcrypt from 'bcryptjs'
 import express, { type NextFunction, type Request, type Response } from 'express'
@@ -19,39 +20,60 @@ import {
   getInstructorRatingStats,
   getInstructorSlots,
   homeworkById,
+  homeworkTemplatesById,
+  instructorStudentNotes,
+  messagesById,
   notificationsById,
   platformSettings,
+  reviewModerationById,
   reviewsById,
   seedWeeklySlotsForInstructor,
   slotsById,
+  timeOffById,
   toUserResponse,
   usersByEmail,
   usersById,
   weakAreasById,
+  type AvailabilitySlot,
   type BookingRecord,
+  type ClassMessage,
   type ComplaintRecord,
+  type EvaluationRecord,
   type HomeworkRecord,
+  type HomeworkTemplate,
+  type ReviewModerationRequest,
   type ReviewRecord,
+  type TimeOffBlock,
   type UserRecord,
   type UserRole,
+  type WeakAreaRecord,
 } from './server/store.js'
 
+const SERVER_DIR = path.dirname(fileURLToPath(import.meta.url))
 const PORT = Number(process.env.PORT || 3000)
 const JWT_SECRET = process.env.JWT_SECRET || 'dev-only-secret-change-in-production'
 const JWT_EXPIRE_MINUTES = Number(process.env.JWT_EXPIRE_MINUTES || 60)
-const MEDIA_DIR = process.env.MEDIA_DIR || path.resolve('media')
+const MEDIA_DIR = process.env.MEDIA_DIR || path.resolve(SERVER_DIR, 'media')
 const AVATARS_DIR = path.join(MEDIA_DIR, 'avatars')
+const RESUMES_DIR = path.join(MEDIA_DIR, 'resumes')
 
 fs.mkdirSync(AVATARS_DIR, { recursive: true })
+fs.mkdirSync(RESUMES_DIR, { recursive: true })
 
 const MAINTENANCE_MESSAGE = 'سامانه موقتاً در حال به‌روزرسانی است. لطفاً بعداً مراجعه کنید.'
 const REGISTRATION_WINDOW_DAYS = 7
 const MAX_AVATAR_BYTES = 2 * 1024 * 1024
+const MAX_RESUME_BYTES = 5 * 1024 * 1024
 const ALLOWED_AVATAR_TYPES: Record<string, string> = {
   'image/jpeg': '.jpg',
   'image/png': '.png',
   'image/webp': '.webp',
   'image/gif': '.gif',
+}
+const ALLOWED_RESUME_TYPES: Record<string, string> = {
+  'application/pdf': '.pdf',
+  'application/msword': '.doc',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': '.docx',
 }
 
 const INSTRUCTOR_ONLY_FIELDS = new Set([
@@ -60,6 +82,9 @@ const INSTRUCTOR_ONLY_FIELDS = new Set([
   'short_summary',
   'hourly_rate',
   'teaching_languages',
+  'resume_file_name',
+  'certifications',
+  'teaching_history',
 ])
 const STUDENT_ONLY_FIELDS = new Set(['current_level', 'learning_goal'])
 
@@ -158,6 +183,15 @@ const loginSchema = z.object({
   password: z.string(),
 })
 
+const teachingHistoryEntrySchema = z.object({
+  id: z.string().min(1).max(64),
+  title: z.string().trim().min(1).max(160),
+  institution: z.string().trim().max(160).optional().default(''),
+  period: z.string().trim().max(80).optional().default(''),
+  description: z.string().trim().max(600).optional().default(''),
+  auto_generated: z.boolean().optional(),
+})
+
 const profileUpdateSchema = z
   .object({
     full_name: z.string().max(255).optional(),
@@ -175,6 +209,9 @@ const profileUpdateSchema = z
     short_summary: z.string().max(200).optional(),
     hourly_rate: z.number().int().min(0).optional(),
     teaching_languages: z.array(z.string().min(1).max(64)).max(20).optional(),
+    resume_file_name: z.string().max(255).optional(),
+    certifications: z.array(z.string().trim().min(1).max(80)).max(20).optional(),
+    teaching_history: z.array(teachingHistoryEntrySchema).max(30).optional(),
     current_level: z.string().max(64).optional(),
     learning_goal: z.string().max(1000).optional(),
   })
@@ -231,11 +268,12 @@ const homeworkSubmitSchema = z.object({
 
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: MAX_AVATAR_BYTES + 1 },
+  limits: { fileSize: MAX_RESUME_BYTES + 1 },
 })
 
 function enrichBooking(booking: BookingRecord) {
   const instructor = usersById.get(booking.instructor_id)
+  const student = usersById.get(booking.student_id)
   const review = Array.from(reviewsById.values()).find((r) => r.booking_id === booking.id) ?? null
   return {
     ...booking,
@@ -243,12 +281,18 @@ function enrichBooking(booking: BookingRecord) {
     instructor_avatar_url: instructor?.avatar_url ?? '',
     instructor_languages: instructor?.teaching_languages ?? [],
     instructor_rate: instructor?.hourly_rate ?? 0,
+    student_name: student?.full_name.trim() || student?.email.split('@')[0] || 'زبان‌آموز',
+    student_email: student?.email ?? '',
+    student_avatar_url: student?.avatar_url ?? '',
+    student_level: student?.current_level ?? 'beginner',
+    student_goal: student?.learning_goal ?? '',
     review,
   }
 }
 
 function enrichHomework(hw: HomeworkRecord) {
   const instructor = usersById.get(hw.instructor_id)
+  const student = usersById.get(hw.student_id)
   const nowMs = Date.now()
   const dueMs = new Date(hw.due_at).getTime()
   const effectiveStatus =
@@ -257,7 +301,18 @@ function enrichHomework(hw: HomeworkRecord) {
     ...hw,
     status: effectiveStatus,
     instructor_name: instructor?.full_name.trim() || instructor?.email.split('@')[0] || 'مدرس',
+    student_name: student?.full_name.trim() || student?.email.split('@')[0] || 'زبان‌آموز',
   }
+}
+
+function isStudentAssignedToInstructor(instructorId: string, studentId: string): boolean {
+  for (const b of bookingsById.values()) {
+    if (b.instructor_id === instructorId && b.student_id === studentId) return true
+  }
+  for (const h of homeworkById.values()) {
+    if (h.instructor_id === instructorId && h.student_id === studentId) return true
+  }
+  return false
 }
 
 const app = express()
@@ -425,6 +480,48 @@ app.post(
   },
 )
 
+app.post(
+  '/api/v1/uploads/resume',
+  requireRole('instructor'),
+  (req, res, next) => {
+    upload.single('file')(req, res, (err) => {
+      if (err) {
+        sendError(res, 422, 'VALIDATION_ERROR', 'Resume must be 5 MB or smaller')
+        return
+      }
+      next()
+    })
+  },
+  (req: AuthedRequest, res) => {
+    const file = req.file
+    if (!file || file.size === 0) {
+      sendError(res, 422, 'VALIDATION_ERROR', 'Uploaded resume file is empty')
+      return
+    }
+    if (file.size > MAX_RESUME_BYTES) {
+      sendError(res, 422, 'VALIDATION_ERROR', 'Resume must be 5 MB or smaller')
+      return
+    }
+    const extByMime = ALLOWED_RESUME_TYPES[(file.mimetype || '').toLowerCase()]
+    const extByName = path.extname(file.originalname || '').toLowerCase()
+    const allowedExts = new Set(['.pdf', '.doc', '.docx'])
+    const finalExt = extByMime || (allowedExts.has(extByName) ? extByName : '')
+    if (!finalExt) {
+      sendError(res, 422, 'VALIDATION_ERROR', 'Only PDF, DOC, or DOCX resume files are allowed')
+      return
+    }
+    fs.mkdirSync(RESUMES_DIR, { recursive: true })
+    const storedName = `${crypto.randomUUID().replace(/-/g, '')}${finalExt}`
+    fs.writeFileSync(path.join(RESUMES_DIR, storedName), file.buffer)
+    const cleanName = path.basename(file.originalname || storedName).slice(0, 200)
+    req.currentUser!.resume_file_name = cleanName
+    res.status(201).json({
+      resume_file_name: cleanName,
+      url: `/media/resumes/${storedName}`,
+    })
+  },
+)
+
 app.use('/media', express.static(MEDIA_DIR))
 
 // Complaints
@@ -506,22 +603,64 @@ app.get('/api/v1/dashboard/admin/stats', requireRole('admin'), (_req, res) => {
 })
 
 app.get('/api/v1/dashboard/instructor/stats', requireRole('instructor'), (req: AuthedRequest, res) => {
-  const instructorId = req.currentUser!.id
+  const instructor = req.currentUser!
+  const instructorId = instructor.id
   const myBookings = Array.from(bookingsById.values()).filter((b) => b.instructor_id === instructorId)
   const todayStr = new Date().toISOString().slice(0, 10)
-  const todayClasses = myBookings.filter(
-    (b) =>
-      (b.status === 'confirmed' || b.status === 'rescheduled') &&
-      b.start_at.slice(0, 10) === todayStr,
-  ).length
-  const pendingGrading = Array.from(homeworkById.values()).filter(
-    (h) => h.instructor_id === instructorId && (h.status === 'submitted' || h.status === 'late_submitted'),
-  ).length
+  const upcomingBookings = myBookings
+    .filter((b) => b.status === 'confirmed' || b.status === 'rescheduled')
+    .sort((a, b) => a.start_at.localeCompare(b.start_at))
+    .map(enrichBooking)
+
+  const todayClasses = upcomingBookings.filter((b) => b.start_at.slice(0, 10) === todayStr).length
+  const completedBookings = myBookings.filter((b) => b.status === 'completed')
+
+  const pendingHomeworkItems = Array.from(homeworkById.values())
+    .filter(
+      (h) =>
+        h.instructor_id === instructorId &&
+        (h.status === 'submitted' || h.status === 'late_submitted'),
+    )
+    .sort((a, b) => (b.submitted_at ?? b.created_at).localeCompare(a.submitted_at ?? a.created_at))
+    .map(enrichHomework)
+
   const uniqueStudents = new Set(myBookings.map((b) => b.student_id)).size
+  const ratingStats = getInstructorRatingStats(instructorId)
+  const openSlotsCount = getInstructorSlots(instructorId).filter(
+    (s) => !s.is_booked && new Date(s.start_at).getTime() > Date.now(),
+  ).length
+
+  const grossEarnings = completedBookings.length * (instructor.hourly_rate || platformSettings.default_hourly_rate)
+  const commissionRate = platformSettings.commission_rate
+  const netEarnings = Math.round(grossEarnings * (1 - commissionRate / 100))
+
+  const recentReviews = Array.from(reviewsById.values())
+    .filter((r) => r.instructor_id === instructorId)
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))
+    .slice(0, 3)
+
   res.json({
     today_classes: todayClasses,
-    pending_grading: pendingGrading,
+    pending_grading: pendingHomeworkItems.length,
     total_students: uniqueStudents,
+    upcoming_bookings: upcomingBookings,
+    pending_homework_list: pendingHomeworkItems.slice(0, 4),
+    average_rating: ratingStats.average_rating,
+    review_count: ratingStats.review_count,
+    completed_classes: completedBookings.length,
+    gross_earnings: grossEarnings,
+    commission_rate: commissionRate,
+    net_earnings: netEarnings,
+    currency: platformSettings.currency,
+    open_slots_count: openSlotsCount,
+    recent_reviews: recentReviews,
+    rejection_reason: instructor.rejection_reason,
+    approval_checklist: {
+      has_profile_info: Boolean(instructor.full_name.trim() && instructor.bio.trim()),
+      has_resume: Boolean(instructor.resume_file_name.trim() || instructor.short_summary.trim()),
+      has_rate_and_languages: instructor.hourly_rate > 0 && instructor.teaching_languages.length > 0,
+      has_open_slots: openSlotsCount > 0,
+    },
   })
 })
 
@@ -1133,6 +1272,972 @@ app.post(
   },
 )
 
+// ==================== Instructor Routes (FR-P-01 .. FR-P-23) ====================
+
+const slotCreateSchema = z.object({
+  start_at: z.string().min(10),
+  end_at: z.string().min(10),
+  repeat_weeks: z.number().int().min(1).max(4).optional().default(1),
+})
+
+const timeOffCreateSchema = z.object({
+  start_at: z.string().min(10),
+  end_at: z.string().min(10),
+  reason: z.string().trim().min(2).max(200),
+  resolve_conflicts: z.boolean().optional().default(false),
+})
+
+const attendanceUpdateSchema = z.object({
+  attendance: z.enum(['present', 'late', 'absent', 'excused']),
+  resolve_dispute: z.boolean().optional().default(false),
+})
+
+const materialCreateSchema = z.object({
+  title: z.string().trim().min(2).max(160),
+  kind: z.enum(['pdf', 'slides', 'audio']),
+  summary: z.string().trim().max(500).optional().default(''),
+  recording_url: z.string().trim().max(500).nullable().optional(),
+})
+
+const homeworkCreateSchema = z.object({
+  student_id: z.string().min(1),
+  booking_id: z.string().nullable().optional().default(null),
+  title: z.string().trim().min(2).max(200),
+  instructions: z.string().trim().min(5).max(5000),
+  language: z.string().trim().min(1).max(64),
+  due_at: z.string().min(10),
+  max_grade: z.number().int().min(1).max(100).optional().default(20),
+  status: z.enum(['draft', 'published']).optional().default('published'),
+  attachment_name: z.string().trim().max(255).nullable().optional().default(null),
+})
+
+const homeworkGradeSchema = z.object({
+  grade: z.number().min(0).max(100),
+  feedback: z.string().trim().min(2).max(2000),
+  action: z.enum(['grade', 'return_for_revision']).optional().default('grade'),
+})
+
+const homeworkTemplateCreateSchema = z.object({
+  title: z.string().trim().min(2).max(200),
+  instructions: z.string().trim().min(5).max(5000),
+  language: z.string().trim().min(1).max(64),
+  max_grade: z.number().int().min(1).max(100).optional().default(20),
+  rubric_notes: z.string().trim().max(1000).optional().default(''),
+})
+
+const evaluationCreateSchema = z.object({
+  student_id: z.string().min(1),
+  booking_id: z.string().nullable().optional().default(null),
+  title: z.string().trim().min(2).max(200),
+  cefr_level: z.enum(['A1', 'A2', 'B1', 'B2', 'C1', 'C2']),
+  score: z.number().min(0).max(20),
+  completed_topics: z.array(z.string().trim().min(1).max(120)).max(20).optional().default([]),
+  skills: z.object({
+    speaking: z.number().min(0).max(100),
+    listening: z.number().min(0).max(100),
+    reading: z.number().min(0).max(100),
+    writing: z.number().min(0).max(100),
+    grammar: z.number().min(0).max(100),
+    vocabulary: z.number().min(0).max(100),
+  }),
+  summary: z.string().trim().min(3).max(2000),
+})
+
+const weakAreaCreateSchema = z.object({
+  student_id: z.string().min(1),
+  title: z.string().trim().min(2).max(200),
+  skill: z.enum(['speaking', 'listening', 'reading', 'writing', 'grammar', 'vocabulary']),
+  severity: z.enum(['high', 'medium', 'low']),
+  instructor_note: z.string().trim().min(2).max(1000),
+  recommended_practice: z.string().trim().min(2).max(1000),
+})
+
+const studentNoteSchema = z.object({
+  note: z.string().max(3000),
+})
+
+const messageCreateSchema = z.object({
+  body: z.string().trim().min(1).max(2000),
+})
+
+const reviewModerationSchema = z.object({
+  reason: z.string().trim().min(5).max(1000),
+})
+
+// Instructor Availability Slots (FR-P-04)
+app.get('/api/v1/instructor/slots', requireRole('instructor'), (req: AuthedRequest, res) => {
+  res.json(getInstructorSlots(req.currentUser!.id))
+})
+
+app.post('/api/v1/instructor/slots', requireRole('instructor'), (req: AuthedRequest, res) => {
+  const parsed = slotCreateSchema.safeParse(req.body)
+  if (!parsed.success) {
+    sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+    return
+  }
+  const baseStart = new Date(parsed.data.start_at).getTime()
+  const baseEnd = new Date(parsed.data.end_at).getTime()
+  if (!Number.isFinite(baseStart) || !Number.isFinite(baseEnd) || baseEnd <= baseStart) {
+    sendError(res, 422, 'VALIDATION_ERROR', 'End time must be after start time')
+    return
+  }
+
+  const instructorId = req.currentUser!.id
+  const existingSlots = getInstructorSlots(instructorId)
+  const existingTimeOff = Array.from(timeOffById.values()).filter(
+    (t) => t.instructor_id === instructorId,
+  )
+
+  const created: AvailabilitySlot[] = []
+  for (let week = 0; week < parsed.data.repeat_weeks; week += 1) {
+    const startMs = baseStart + week * 7 * 86_400_000
+    const endMs = baseEnd + week * 7 * 86_400_000
+
+    const overlapsSlot = existingSlots.some((s) => {
+      const sStart = new Date(s.start_at).getTime()
+      const sEnd = new Date(s.end_at).getTime()
+      return startMs < sEnd && endMs > sStart
+    })
+    if (overlapsSlot) {
+      sendError(res, 409, 'SLOT_OVERLAP', 'This availability slot overlaps an existing slot')
+      return
+    }
+
+    const overlapsTimeOff = existingTimeOff.some((t) => {
+      const tStart = new Date(t.start_at).getTime()
+      const tEnd = new Date(t.end_at).getTime()
+      return startMs < tEnd && endMs > tStart
+    })
+    if (overlapsTimeOff) {
+      sendError(res, 409, 'TIMEOFF_CONFLICT', 'This slot falls inside a scheduled time-off block')
+      return
+    }
+
+    const slot: AvailabilitySlot = {
+      id: crypto.randomUUID(),
+      instructor_id: instructorId,
+      start_at: new Date(startMs).toISOString(),
+      end_at: new Date(endMs).toISOString(),
+      is_booked: false,
+      booked_by_booking_id: null,
+    }
+    slotsById.set(slot.id, slot)
+    existingSlots.push(slot)
+    created.push(slot)
+  }
+
+  res.status(201).json(created)
+})
+
+app.delete('/api/v1/instructor/slots/:slotId', requireRole('instructor'), (req: AuthedRequest, res) => {
+  const slot = slotsById.get(String(req.params.slotId))
+  if (!slot || slot.instructor_id !== req.currentUser!.id) {
+    sendError(res, 404, 'SLOT_NOT_FOUND', 'Availability slot not found')
+    return
+  }
+  if (slot.is_booked) {
+    sendError(res, 409, 'SLOT_BOOKED', 'Booked slot cannot be deleted directly; manage the booking instead')
+    return
+  }
+  slotsById.delete(slot.id)
+  res.json({ ok: true, id: slot.id })
+})
+
+// Instructor Time-Off & Conflict Resolution (FR-P-16)
+app.get('/api/v1/instructor/time-off', requireRole('instructor'), (req: AuthedRequest, res) => {
+  const items = Array.from(timeOffById.values())
+    .filter((t) => t.instructor_id === req.currentUser!.id)
+    .sort((a, b) => a.start_at.localeCompare(b.start_at))
+  res.json(items)
+})
+
+app.post('/api/v1/instructor/time-off', requireRole('instructor'), (req: AuthedRequest, res) => {
+  const parsed = timeOffCreateSchema.safeParse(req.body)
+  if (!parsed.success) {
+    sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+    return
+  }
+  const startMs = new Date(parsed.data.start_at).getTime()
+  const endMs = new Date(parsed.data.end_at).getTime()
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) {
+    sendError(res, 422, 'VALIDATION_ERROR', 'End time must be after start time')
+    return
+  }
+
+  const instructorId = req.currentUser!.id
+  const conflictingBookings = Array.from(bookingsById.values()).filter((b) => {
+    if (b.instructor_id !== instructorId) return false
+    if (b.status !== 'confirmed' && b.status !== 'rescheduled') return false
+    const bStart = new Date(b.start_at).getTime()
+    const bEnd = new Date(b.end_at).getTime()
+    return startMs < bEnd && endMs > bStart
+  })
+
+  if (conflictingBookings.length > 0 && !parsed.data.resolve_conflicts) {
+    sendError(
+      res,
+      409,
+      'BOOKING_CONFLICT',
+      'Time-off overlaps existing confirmed bookings. Confirm conflict workflow to notify affected students.',
+      { conflicts: conflictingBookings.map(enrichBooking) },
+    )
+    return
+  }
+
+  // Remove only UNBOOKED overlapping slots; never silently delete existing bookings!
+  for (const [slotId, slot] of slotsById.entries()) {
+    if (slot.instructor_id !== instructorId || slot.is_booked) continue
+    const sStart = new Date(slot.start_at).getTime()
+    const sEnd = new Date(slot.end_at).getTime()
+    if (startMs < sEnd && endMs > sStart) {
+      slotsById.delete(slotId)
+    }
+  }
+
+  // Trigger conflict notification workflow on any conflicting bookings without silently deleting them
+  for (const b of conflictingBookings) {
+    createNotification({
+      user_id: b.student_id,
+      title: 'نیاز به هماهنگی تغییر زمان کلاس',
+      message: `مدرس برای بازه انتخاب‌شده مرخصی ثبت کرده است (${parsed.data.reason}). لطفاً از بخش کلاس‌های من زمان جدید را انتخاب کنید.`,
+      type: 'booking',
+      link: '/dashboard/classes',
+    })
+  }
+
+  const block: TimeOffBlock = {
+    id: crypto.randomUUID(),
+    instructor_id: instructorId,
+    start_at: new Date(startMs).toISOString(),
+    end_at: new Date(endMs).toISOString(),
+    reason: parsed.data.reason,
+    created_at: new Date().toISOString(),
+  }
+  timeOffById.set(block.id, block)
+  res.status(201).json({ block, notified_conflicts: conflictingBookings.length })
+})
+
+app.delete('/api/v1/instructor/time-off/:blockId', requireRole('instructor'), (req: AuthedRequest, res) => {
+  const block = timeOffById.get(String(req.params.blockId))
+  if (!block || block.instructor_id !== req.currentUser!.id) {
+    sendError(res, 404, 'NOT_FOUND', 'Time-off block not found')
+    return
+  }
+  timeOffById.delete(block.id)
+  res.json({ ok: true, id: block.id })
+})
+
+// Instructor Bookings, Sessions, Attendance & Materials (FR-P-05, FR-P-06, FR-P-13, FR-P-14, FR-P-20, FR-P-21)
+app.get('/api/v1/instructor/bookings', requireRole('instructor'), (req: AuthedRequest, res) => {
+  const instructorId = req.currentUser!.id
+  const items = Array.from(bookingsById.values())
+    .filter((b) => b.instructor_id === instructorId)
+    .sort((a, b) => a.start_at.localeCompare(b.start_at))
+    .map(enrichBooking)
+  res.json(items)
+})
+
+app.patch(
+  '/api/v1/instructor/bookings/:bookingId/attendance',
+  requireRole('instructor'),
+  (req: AuthedRequest, res) => {
+    const parsed = attendanceUpdateSchema.safeParse(req.body)
+    if (!parsed.success) {
+      sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+      return
+    }
+    const booking = bookingsById.get(String(req.params.bookingId))
+    if (!booking || booking.instructor_id !== req.currentUser!.id) {
+      sendError(res, 404, 'NOT_FOUND', 'Booking not found')
+      return
+    }
+    booking.attendance = parsed.data.attendance
+    if (parsed.data.resolve_dispute) {
+      booking.attendance_dispute_reason = null
+    }
+    if (parsed.data.attendance === 'absent' && booking.status === 'confirmed') {
+      booking.status = 'no_show_student'
+    }
+    createNotification({
+      user_id: booking.student_id,
+      title: 'ثبت وضعیت حضور و غیاب کلاس',
+      message: `وضعیت حضور شما در جلسه توسط مدرس ثبت شد.`,
+      type: 'booking',
+      link: '/dashboard/classes',
+    })
+    res.json(enrichBooking(booking))
+  },
+)
+
+app.post(
+  '/api/v1/instructor/bookings/:bookingId/complete',
+  requireRole('instructor'),
+  (req: AuthedRequest, res) => {
+    const booking = bookingsById.get(String(req.params.bookingId))
+    if (!booking || booking.instructor_id !== req.currentUser!.id) {
+      sendError(res, 404, 'NOT_FOUND', 'Booking not found')
+      return
+    }
+    if (
+      booking.status === 'cancelled_by_student' ||
+      booking.status === 'cancelled_by_instructor'
+    ) {
+      sendError(res, 409, 'INVALID_TRANSITION', 'Cancelled booking cannot be completed')
+      return
+    }
+    const bodyAttendance =
+      typeof req.body?.attendance === 'string' &&
+      ['present', 'late', 'absent', 'excused'].includes(req.body.attendance)
+        ? (req.body.attendance as BookingRecord['attendance'])
+        : null
+
+    booking.status = 'completed'
+    booking.session_status = 'completed'
+    booking.attendance = bodyAttendance ?? (booking.attendance === 'pending' ? 'present' : booking.attendance)
+    if (!booking.recording_url) {
+      booking.recording_url = `/media/recordings/${booking.id}.mp4`
+    }
+
+    // FR-P-13: Auto-track distinguishable teaching history entry
+    const student = usersById.get(booking.student_id)
+    const studentName = student?.full_name.trim() || student?.email.split('@')[0] || 'زبان‌آموز'
+    const instructor = req.currentUser!
+    const autoId = `auto-${booking.id}`
+    if (!instructor.teaching_history.some((entry) => entry.id === autoId)) {
+      instructor.teaching_history.unshift({
+        id: autoId,
+        title: `برگزاری جلسه آموزشی (${studentName})`,
+        institution: platformSettings.institute_name,
+        period: booking.start_at.slice(0, 10),
+        description: booking.note || 'جلسه آنلاین تکمیل‌شده و ثبت‌شده در سامانه',
+        auto_generated: true,
+      })
+    }
+
+    createNotification({
+      user_id: booking.student_id,
+      title: 'جلسه آموزشی توسط مدرس تکمیل شد',
+      message: 'حضور و غیاب جلسه ثبت شد. اکنون می‌توانید منابع جلسه را مرور کرده و امتیاز دهید.',
+      type: 'booking',
+      link: '/dashboard/classes',
+    })
+
+    res.json(enrichBooking(booking))
+  },
+)
+
+app.patch(
+  '/api/v1/instructor/bookings/:bookingId/cancel',
+  requireRole('instructor'),
+  (req: AuthedRequest, res) => {
+    const booking = bookingsById.get(String(req.params.bookingId))
+    if (!booking || booking.instructor_id !== req.currentUser!.id) {
+      sendError(res, 404, 'NOT_FOUND', 'Booking not found')
+      return
+    }
+    if (booking.status === 'completed' || booking.status === 'cancelled_by_instructor') {
+      sendError(res, 409, 'INVALID_TRANSITION', 'Booking cannot be cancelled in its current state')
+      return
+    }
+    booking.status = 'cancelled_by_instructor'
+    booking.session_status = 'cancelled'
+
+    const slot = slotsById.get(booking.slot_id)
+    if (slot) {
+      slot.is_booked = false
+      slot.booked_by_booking_id = null
+    }
+
+    createNotification({
+      user_id: booking.student_id,
+      title: 'لغو جلسه توسط مدرس',
+      message: 'متأسفانه یکی از جلسات پیش‌رو توسط مدرس لغو شد. می‌توانید زمان دیگری را انتخاب کنید.',
+      type: 'booking',
+      link: '/dashboard/classes',
+    })
+
+    res.json(enrichBooking(booking))
+  },
+)
+
+app.post(
+  '/api/v1/instructor/bookings/:bookingId/materials',
+  requireRole('instructor'),
+  (req: AuthedRequest, res) => {
+    const parsed = materialCreateSchema.safeParse(req.body)
+    if (!parsed.success) {
+      sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+      return
+    }
+    const booking = bookingsById.get(String(req.params.bookingId))
+    if (!booking || booking.instructor_id !== req.currentUser!.id) {
+      sendError(res, 404, 'NOT_FOUND', 'Booking not found')
+      return
+    }
+    booking.materials.push({
+      id: crypto.randomUUID(),
+      title: parsed.data.title,
+      kind: parsed.data.kind,
+      summary: parsed.data.summary,
+    })
+    if (parsed.data.recording_url !== undefined && parsed.data.recording_url) {
+      booking.recording_url = parsed.data.recording_url
+    }
+
+    createNotification({
+      user_id: booking.student_id,
+      title: 'جزوه یا فایل ضبط جدید منتشر شد',
+      message: `منبع «${parsed.data.title}» برای جلسه شما منتشر شد.`,
+      type: 'booking',
+      link: '/dashboard/classes',
+    })
+
+    res.status(201).json(enrichBooking(booking))
+  },
+)
+
+// Instructor Students Roster, Private Notes & Messaging (FR-P-11, FR-P-15)
+app.get('/api/v1/instructor/students', requireRole('instructor'), (req: AuthedRequest, res) => {
+  const instructorId = req.currentUser!.id
+  const myBookings = Array.from(bookingsById.values()).filter((b) => b.instructor_id === instructorId)
+  const myHomework = Array.from(homeworkById.values()).filter((h) => h.instructor_id === instructorId)
+
+  const studentIds = new Set<string>()
+  for (const b of myBookings) studentIds.add(b.student_id)
+  for (const h of myHomework) studentIds.add(h.student_id)
+
+  const roster = Array.from(studentIds)
+    .map((studentId) => {
+      const student = usersById.get(studentId)
+      if (!student) return null
+      const bookings = myBookings.filter((b) => b.student_id === studentId)
+      const completedCount = bookings.filter((b) => b.status === 'completed').length
+      const upcomingCount = bookings.filter(
+        (b) => b.status === 'confirmed' || b.status === 'rescheduled',
+      ).length
+      const studentHw = myHomework.filter((h) => h.student_id === studentId).map(enrichHomework)
+      const graded = studentHw.filter((h) => h.grade !== null).map((h) => h.grade as number)
+      const studentEvals = Array.from(evaluationsById.values()).filter(
+        (e) => e.instructor_id === instructorId && e.student_id === studentId,
+      )
+      const evalScores = studentEvals.map((e) => e.score)
+      const allScores = [...graded, ...evalScores]
+      const averageScore =
+        allScores.length > 0
+          ? Number((allScores.reduce((acc, v) => acc + v, 0) / allScores.length).toFixed(1))
+          : null
+      const weakAreas = Array.from(weakAreasById.values()).filter(
+        (w) => w.instructor_id === instructorId && w.student_id === studentId,
+      )
+      const latestEval = studentEvals.sort((a, b) => b.created_at.localeCompare(a.created_at))[0]
+
+      return {
+        id: student.id,
+        full_name: student.full_name.trim() || student.email.split('@')[0],
+        email: student.email,
+        avatar_url: student.avatar_url,
+        current_level: student.current_level || 'beginner',
+        cefr_level: latestEval?.cefr_level ?? 'B1',
+        learning_goal: student.learning_goal || '',
+        completed_classes: completedCount,
+        upcoming_classes: upcomingCount,
+        homework_count: studentHw.length,
+        average_score: averageScore,
+        active_weak_areas: weakAreas.filter((w) => !w.completed).length,
+        private_note: instructorStudentNotes.get(`${instructorId}:${studentId}`) ?? '',
+        evaluations: studentEvals.sort((a, b) => b.created_at.localeCompare(a.created_at)),
+        weak_areas: weakAreas,
+      }
+    })
+    .filter((item): item is NonNullable<typeof item> => item !== null)
+    .sort((a, b) => a.full_name.localeCompare(b.full_name))
+
+  res.json(roster)
+})
+
+app.put(
+  '/api/v1/instructor/students/:studentId/note',
+  requireRole('instructor'),
+  (req: AuthedRequest, res) => {
+    const parsed = studentNoteSchema.safeParse(req.body)
+    if (!parsed.success) {
+      sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+      return
+    }
+    const studentId = String(req.params.studentId)
+    if (!isStudentAssignedToInstructor(req.currentUser!.id, studentId)) {
+      sendError(res, 403, 'FORBIDDEN', 'Student is not assigned to this instructor')
+      return
+    }
+    instructorStudentNotes.set(`${req.currentUser!.id}:${studentId}`, parsed.data.note)
+    res.json({ student_id: studentId, private_note: parsed.data.note })
+  },
+)
+
+app.get(
+  '/api/v1/instructor/students/:studentId/messages',
+  requireRole('instructor'),
+  (req: AuthedRequest, res) => {
+    const studentId = String(req.params.studentId)
+    if (!isStudentAssignedToInstructor(req.currentUser!.id, studentId)) {
+      sendError(res, 403, 'FORBIDDEN', 'Messaging is allowed only for assigned students')
+      return
+    }
+    const thread = Array.from(messagesById.values())
+      .filter((m) => m.instructor_id === req.currentUser!.id && m.student_id === studentId)
+      .sort((a, b) => a.created_at.localeCompare(b.created_at))
+    res.json(thread)
+  },
+)
+
+app.post(
+  '/api/v1/instructor/students/:studentId/messages',
+  requireRole('instructor'),
+  (req: AuthedRequest, res) => {
+    const parsed = messageCreateSchema.safeParse(req.body)
+    if (!parsed.success) {
+      sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+      return
+    }
+    const studentId = String(req.params.studentId)
+    if (!isStudentAssignedToInstructor(req.currentUser!.id, studentId)) {
+      sendError(res, 403, 'FORBIDDEN', 'Messaging is allowed only for assigned students')
+      return
+    }
+    const message: ClassMessage = {
+      id: crypto.randomUUID(),
+      instructor_id: req.currentUser!.id,
+      student_id: studentId,
+      sender_id: req.currentUser!.id,
+      sender_role: 'instructor',
+      body: parsed.data.body,
+      created_at: new Date().toISOString(),
+    }
+    messagesById.set(message.id, message)
+    createNotification({
+      user_id: studentId,
+      title: 'پیام جدید از مدرس',
+      message: `${req.currentUser!.full_name || 'مدرس'} برای شما پیامی ارسال کرد.`,
+      type: 'system',
+      link: '/dashboard/classes',
+    })
+    res.status(201).json(message)
+  },
+)
+
+// Instructor Homework, Grading & Templates (FR-P-07, FR-P-08, FR-P-17, FR-P-22)
+app.get('/api/v1/instructor/homework', requireRole('instructor'), (req: AuthedRequest, res) => {
+  const instructorId = req.currentUser!.id
+  const items = Array.from(homeworkById.values())
+    .filter((h) => h.instructor_id === instructorId)
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))
+    .map(enrichHomework)
+  res.json(items)
+})
+
+app.post('/api/v1/instructor/homework', requireRole('instructor'), (req: AuthedRequest, res) => {
+  const parsed = homeworkCreateSchema.safeParse(req.body)
+  if (!parsed.success) {
+    sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+    return
+  }
+  const student = usersById.get(parsed.data.student_id)
+  if (!student || student.role !== 'student') {
+    sendError(res, 404, 'STUDENT_NOT_FOUND', 'Student not found')
+    return
+  }
+  const instructorId = req.currentUser!.id
+  if (!isStudentAssignedToInstructor(instructorId, student.id)) {
+    sendError(res, 403, 'FORBIDDEN', 'Cannot assign homework to a student who is not assigned to you')
+    return
+  }
+
+  const hw: HomeworkRecord = {
+    id: crypto.randomUUID(),
+    student_id: student.id,
+    instructor_id: instructorId,
+    booking_id: parsed.data.booking_id,
+    title: parsed.data.title,
+    instructions: parsed.data.instructions,
+    language: parsed.data.language,
+    due_at: new Date(parsed.data.due_at).toISOString(),
+    status: parsed.data.status,
+    attachment_name: parsed.data.attachment_name,
+    submission_text: '',
+    submission_file_name: null,
+    submitted_at: null,
+    grade: null,
+    max_grade: parsed.data.max_grade,
+    feedback: '',
+    created_at: new Date().toISOString(),
+  }
+  homeworkById.set(hw.id, hw)
+
+  if (hw.status === 'published') {
+    createNotification({
+      user_id: student.id,
+      title: 'تکلیف جدید ثبت شد',
+      message: `مدرس شما تکلیف «${hw.title}» را منتشر کرد.`,
+      type: 'homework',
+      link: '/dashboard/homework',
+    })
+  }
+
+  res.status(201).json(enrichHomework(hw))
+})
+
+app.patch(
+  '/api/v1/instructor/homework/:homeworkId/publish',
+  requireRole('instructor'),
+  (req: AuthedRequest, res) => {
+    const hw = homeworkById.get(String(req.params.homeworkId))
+    if (!hw || hw.instructor_id !== req.currentUser!.id) {
+      sendError(res, 404, 'NOT_FOUND', 'Homework not found')
+      return
+    }
+    if (hw.status !== 'draft') {
+      sendError(res, 409, 'INVALID_TRANSITION', 'Only draft homework can be published')
+      return
+    }
+    hw.status = 'published'
+    createNotification({
+      user_id: hw.student_id,
+      title: 'تکلیف جدید منتشر شد',
+      message: `تکلیف «${hw.title}» اکنون برای ارسال پاسخ در دسترس است.`,
+      type: 'homework',
+      link: '/dashboard/homework',
+    })
+    res.json(enrichHomework(hw))
+  },
+)
+
+app.post(
+  '/api/v1/instructor/homework/:homeworkId/grade',
+  requireRole('instructor'),
+  (req: AuthedRequest, res) => {
+    const parsed = homeworkGradeSchema.safeParse(req.body)
+    if (!parsed.success) {
+      sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+      return
+    }
+    const hw = homeworkById.get(String(req.params.homeworkId))
+    if (!hw || hw.instructor_id !== req.currentUser!.id) {
+      sendError(res, 404, 'NOT_FOUND', 'Homework not found')
+      return
+    }
+    if (parsed.data.grade > hw.max_grade) {
+      sendError(res, 422, 'VALIDATION_ERROR', `Grade cannot exceed ${hw.max_grade}`)
+      return
+    }
+
+    hw.grade = parsed.data.grade
+    hw.feedback = parsed.data.feedback
+    hw.status = parsed.data.action === 'return_for_revision' ? 'returned_for_revision' : 'graded'
+
+    createNotification({
+      user_id: hw.student_id,
+      title:
+        hw.status === 'returned_for_revision'
+          ? 'درخواست اصلاح و ارسال مجدد تکلیف'
+          : 'نمره تکلیف شما ثبت شد',
+      message:
+        hw.status === 'returned_for_revision'
+          ? `تکلیف «${hw.title}» برای بازنگری به شما برگردانده شد.`
+          : `نمره ${hw.grade} از ${hw.max_grade} برای تکلیف «${hw.title}» ثبت شد.`,
+      type: 'grade',
+      link: '/dashboard/homework',
+    })
+
+    res.json(enrichHomework(hw))
+  },
+)
+
+app.get(
+  '/api/v1/instructor/homework-templates',
+  requireRole('instructor'),
+  (req: AuthedRequest, res) => {
+    const items = Array.from(homeworkTemplatesById.values())
+      .filter((t) => t.instructor_id === req.currentUser!.id)
+      .sort((a, b) => b.created_at.localeCompare(a.created_at))
+    res.json(items)
+  },
+)
+
+app.post(
+  '/api/v1/instructor/homework-templates',
+  requireRole('instructor'),
+  (req: AuthedRequest, res) => {
+    const parsed = homeworkTemplateCreateSchema.safeParse(req.body)
+    if (!parsed.success) {
+      sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+      return
+    }
+    const tpl: HomeworkTemplate = {
+      id: crypto.randomUUID(),
+      instructor_id: req.currentUser!.id,
+      title: parsed.data.title,
+      instructions: parsed.data.instructions,
+      language: parsed.data.language,
+      max_grade: parsed.data.max_grade,
+      rubric_notes: parsed.data.rubric_notes,
+      created_at: new Date().toISOString(),
+    }
+    homeworkTemplatesById.set(tpl.id, tpl)
+    res.status(201).json(tpl)
+  },
+)
+
+app.delete(
+  '/api/v1/instructor/homework-templates/:templateId',
+  requireRole('instructor'),
+  (req: AuthedRequest, res) => {
+    const tpl = homeworkTemplatesById.get(String(req.params.templateId))
+    if (!tpl || tpl.instructor_id !== req.currentUser!.id) {
+      sendError(res, 404, 'NOT_FOUND', 'Template not found')
+      return
+    }
+    homeworkTemplatesById.delete(tpl.id)
+    res.json({ ok: true, id: tpl.id })
+  },
+)
+
+// Instructor Evaluations, Weak Areas, Reviews & Export (FR-P-09, FR-P-10, FR-P-12, FR-P-18, FR-P-19)
+app.get('/api/v1/instructor/evaluations', requireRole('instructor'), (req: AuthedRequest, res) => {
+  const instructorId = req.currentUser!.id
+  const items = Array.from(evaluationsById.values())
+    .filter((e) => e.instructor_id === instructorId)
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))
+    .map((e) => {
+      const student = usersById.get(e.student_id)
+      return {
+        ...e,
+        student_name: student?.full_name.trim() || student?.email.split('@')[0] || 'زبان‌آموز',
+      }
+    })
+  res.json(items)
+})
+
+app.post('/api/v1/instructor/evaluations', requireRole('instructor'), (req: AuthedRequest, res) => {
+  const parsed = evaluationCreateSchema.safeParse(req.body)
+  if (!parsed.success) {
+    sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+    return
+  }
+  const instructorId = req.currentUser!.id
+  if (!isStudentAssignedToInstructor(instructorId, parsed.data.student_id)) {
+    sendError(res, 403, 'FORBIDDEN', 'Student is not assigned to this instructor')
+    return
+  }
+  const evalItem: EvaluationRecord = {
+    id: crypto.randomUUID(),
+    student_id: parsed.data.student_id,
+    instructor_id: instructorId,
+    booking_id: parsed.data.booking_id,
+    title: parsed.data.title,
+    completed_topics: parsed.data.completed_topics,
+    score: parsed.data.score,
+    cefr_level: parsed.data.cefr_level,
+    skills: parsed.data.skills,
+    summary: parsed.data.summary,
+    created_at: new Date().toISOString(),
+  }
+  evaluationsById.set(evalItem.id, evalItem)
+
+  createNotification({
+    user_id: evalItem.student_id,
+    title: 'ارزیابی دوره‌ای جدید ثبت شد',
+    message: `ارزیابی «${evalItem.title}» با سطح ${evalItem.cefr_level} و امتیاز ${evalItem.score} ثبت شد.`,
+    type: 'grade',
+    link: '/dashboard/progress',
+  })
+
+  const student = usersById.get(evalItem.student_id)
+  res.status(201).json({
+    ...evalItem,
+    student_name: student?.full_name.trim() || student?.email.split('@')[0] || 'زبان‌آموز',
+  })
+})
+
+app.get('/api/v1/instructor/weak-areas', requireRole('instructor'), (req: AuthedRequest, res) => {
+  const instructorId = req.currentUser!.id
+  const items = Array.from(weakAreasById.values())
+    .filter((w) => w.instructor_id === instructorId)
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))
+    .map((w) => {
+      const student = usersById.get(w.student_id)
+      return {
+        ...w,
+        student_name: student?.full_name.trim() || student?.email.split('@')[0] || 'زبان‌آموز',
+      }
+    })
+  res.json(items)
+})
+
+app.post('/api/v1/instructor/weak-areas', requireRole('instructor'), (req: AuthedRequest, res) => {
+  const parsed = weakAreaCreateSchema.safeParse(req.body)
+  if (!parsed.success) {
+    sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+    return
+  }
+  const instructorId = req.currentUser!.id
+  if (!isStudentAssignedToInstructor(instructorId, parsed.data.student_id)) {
+    sendError(res, 403, 'FORBIDDEN', 'Student is not assigned to this instructor')
+    return
+  }
+  const item: WeakAreaRecord = {
+    id: crypto.randomUUID(),
+    student_id: parsed.data.student_id,
+    instructor_id: instructorId,
+    title: parsed.data.title,
+    skill: parsed.data.skill,
+    severity: parsed.data.severity,
+    instructor_note: parsed.data.instructor_note,
+    recommended_practice: parsed.data.recommended_practice,
+    completed: false,
+    created_at: new Date().toISOString(),
+  }
+  weakAreasById.set(item.id, item)
+
+  createNotification({
+    user_id: item.student_id,
+    title: 'نقطه ضعف و تمرین جدید ثبت شد',
+    message: `مدرس برای مهارت ${item.skill} تمرین پیشنهادی «${item.title}» را ثبت کرد.`,
+    type: 'grade',
+    link: '/dashboard/progress',
+  })
+
+  const student = usersById.get(item.student_id)
+  res.status(201).json({
+    ...item,
+    student_name: student?.full_name.trim() || student?.email.split('@')[0] || 'زبان‌آموز',
+  })
+})
+
+app.delete('/api/v1/instructor/weak-areas/:areaId', requireRole('instructor'), (req: AuthedRequest, res) => {
+  const area = weakAreasById.get(String(req.params.areaId))
+  if (!area || area.instructor_id !== req.currentUser!.id) {
+    sendError(res, 404, 'NOT_FOUND', 'Weak area not found')
+    return
+  }
+  weakAreasById.delete(area.id)
+  res.json({ ok: true, id: area.id })
+})
+
+app.get('/api/v1/instructor/reviews', requireRole('instructor'), (req: AuthedRequest, res) => {
+  const instructor = req.currentUser!
+  const reviews = Array.from(reviewsById.values())
+    .filter((r) => r.instructor_id === instructor.id)
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))
+    .map((r) => {
+      const mod = Array.from(reviewModerationById.values()).find((m) => m.review_id === r.id) ?? null
+      return {
+        ...r,
+        moderation_request: mod,
+      }
+    })
+  const stats = getInstructorRatingStats(instructor.id)
+  const completedCount = Array.from(bookingsById.values()).filter(
+    (b) => b.instructor_id === instructor.id && b.status === 'completed',
+  ).length
+  const gross = completedCount * (instructor.hourly_rate || platformSettings.default_hourly_rate)
+  const commission = Math.round(gross * (platformSettings.commission_rate / 100))
+
+  res.json({
+    average_rating: stats.average_rating,
+    review_count: stats.review_count,
+    reviews,
+    earnings: {
+      completed_sessions: completedCount,
+      hourly_rate: instructor.hourly_rate || platformSettings.default_hourly_rate,
+      gross_amount: gross,
+      commission_rate: platformSettings.commission_rate,
+      commission_amount: commission,
+      net_amount: gross - commission,
+      currency: platformSettings.currency,
+    },
+  })
+})
+
+app.post(
+  '/api/v1/instructor/reviews/:reviewId/moderation-request',
+  requireRole('instructor'),
+  (req: AuthedRequest, res) => {
+    const parsed = reviewModerationSchema.safeParse(req.body)
+    if (!parsed.success) {
+      sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+      return
+    }
+    const review = reviewsById.get(String(req.params.reviewId))
+    if (!review || review.instructor_id !== req.currentUser!.id) {
+      sendError(res, 404, 'NOT_FOUND', 'Review not found')
+      return
+    }
+    const mod: ReviewModerationRequest = {
+      id: crypto.randomUUID(),
+      review_id: review.id,
+      instructor_id: req.currentUser!.id,
+      reason: parsed.data.reason,
+      status: 'pending',
+      created_at: new Date().toISOString(),
+    }
+    reviewModerationById.set(mod.id, mod)
+    res.status(201).json(mod)
+  },
+)
+
+app.get('/api/v1/instructor/export/records', requireRole('instructor'), (req: AuthedRequest, res) => {
+  const instructorId = req.currentUser!.id
+  const escapeCsv = (val: unknown): string => {
+    const str = String(val ?? '').replace(/"/g, '""')
+    return `"${str}"`
+  }
+
+  const rows: string[] = [
+    ['Type', 'Student', 'Title', 'Score', 'LevelOrMax', 'Date', 'Notes'].map(escapeCsv).join(','),
+  ]
+
+  for (const ev of evaluationsById.values()) {
+    if (ev.instructor_id !== instructorId) continue
+    const student = usersById.get(ev.student_id)
+    rows.push(
+      [
+        'Evaluation',
+        student?.full_name || student?.email || '',
+        ev.title,
+        ev.score,
+        ev.cefr_level,
+        ev.created_at.slice(0, 10),
+        ev.summary,
+      ]
+        .map(escapeCsv)
+        .join(','),
+    )
+  }
+
+  for (const hw of homeworkById.values()) {
+    if (hw.instructor_id !== instructorId || hw.grade === null) continue
+    const student = usersById.get(hw.student_id)
+    rows.push(
+      [
+        'Homework',
+        student?.full_name || student?.email || '',
+        hw.title,
+        hw.grade,
+        hw.max_grade,
+        hw.submitted_at?.slice(0, 10) || hw.created_at.slice(0, 10),
+        hw.feedback,
+      ]
+        .map(escapeCsv)
+        .join(','),
+    )
+  }
+
+  const csvBody = '\uFEFF' + rows.join('\n')
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8')
+  res.setHeader('Content-Disposition', 'attachment; filename="instructor-academic-records.csv"')
+  res.send(csvBody)
+})
+
 // Admin routes
 const MANAGED_ROLES = new Set<UserRole>(['student', 'instructor'])
 
@@ -1289,16 +2394,26 @@ app.get('/api/v1/admin/quality', requireRole('admin'), (_req, res) => {
 
 async function startServer(): Promise<void> {
   if (process.env.NODE_ENV === 'production') {
-    const distDir = path.resolve('frontend/dist')
+    const distDir = path.resolve(SERVER_DIR, 'frontend/dist')
+    app.use('/assets', express.static(path.join(distDir, 'assets'), { fallthrough: false, maxAge: '1y' }))
     app.use(express.static(distDir))
-    app.get('*', (_req, res) => {
+    app.get('*', (req, res, next) => {
+      if (
+        req.path.startsWith('/api/') ||
+        req.path.startsWith('/assets/') ||
+        req.path.startsWith('/media/') ||
+        path.extname(req.path) !== ''
+      ) {
+        next()
+        return
+      }
       res.sendFile(path.join(distDir, 'index.html'))
     })
   } else {
     const { createServer: createViteServer } = await import('vite')
     const vite = await createViteServer({
-      configFile: path.resolve('frontend/vite.config.ts'),
-      root: path.resolve('frontend'),
+      configFile: path.resolve(SERVER_DIR, 'frontend/vite.config.ts'),
+      root: path.resolve(SERVER_DIR, 'frontend'),
       server: { middlewareMode: true, hmr: false },
       appType: 'spa',
     })

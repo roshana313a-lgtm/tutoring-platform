@@ -516,7 +516,7 @@ onBeforeUnmount(() => {
   box-shadow: var(--shadow);
 }
 
-:global(html[dir='ltr']) .sidebar {
+html[dir='ltr'] .sidebar {
   right: auto;
   left: 0;
   border-left: 0;
@@ -637,7 +637,7 @@ onBeforeUnmount(() => {
   margin-right: 268px;
 }
 
-:global(html[dir='ltr']) .dashboard-shell {
+html[dir='ltr'] .dashboard-shell {
   margin-right: 0;
   margin-left: 268px;
 }
@@ -801,7 +801,7 @@ h1 {
   box-shadow: 0 14px 32px rgba(0, 0, 0, 0.12);
 }
 
-:global(html[dir='ltr']) .popover {
+html[dir='ltr'] .popover {
   left: auto;
   right: 0;
 }
@@ -923,7 +923,7 @@ h1 {
   cursor: pointer;
 }
 
-:global(html[dir='ltr']) .notif-button {
+html[dir='ltr'] .notif-button {
   text-align: left;
 }
 

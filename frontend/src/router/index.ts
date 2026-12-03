@@ -12,6 +12,10 @@ const PlaceholderPage = () => import('../features/dashboard/pages/PlaceholderPag
 const ClassesRouteView = () => import('../features/dashboard/pages/ClassesRouteView.vue')
 const StudentHomeworkPage = () => import('../features/student/pages/StudentHomeworkPage.vue')
 const StudentProgressPage = () => import('../features/student/pages/StudentProgressPage.vue')
+const InstructorStudentsPage = () => import('../features/instructor/pages/InstructorStudentsPage.vue')
+const InstructorHomeworkPage = () => import('../features/instructor/pages/InstructorHomeworkPage.vue')
+const InstructorEvaluationsPage = () =>
+  import('../features/instructor/pages/InstructorEvaluationsPage.vue')
 const UserManagementPage = () => import('../features/admin/pages/UserManagementPage.vue')
 const AdminSettingsPage = () => import('../features/admin/pages/AdminSettingsPage.vue')
 const ManageInstructorsPage = () => import('../features/admin/pages/ManageInstructorsPage.vue')
@@ -120,19 +124,19 @@ export const routes: RouteRecordRaw[] = [
       {
         path: 'students',
         name: 'dashboard-students',
-        component: PlaceholderPage,
+        component: InstructorStudentsPage,
         meta: { title: 'nav.titles.students' },
       },
       {
         path: 'homework/new',
         name: 'dashboard-homework-new',
-        component: PlaceholderPage,
+        component: InstructorHomeworkPage,
         meta: { title: 'nav.titles.homeworkNew' },
       },
       {
         path: 'evaluations',
         name: 'dashboard-evaluations',
-        component: PlaceholderPage,
+        component: InstructorEvaluationsPage,
         meta: { title: 'nav.titles.evaluations' },
       },
       {

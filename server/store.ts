@@ -6,12 +6,70 @@ export type ComplaintStatus = 'open' | 'in_progress' | 'resolved'
 export type BookingStatus =
   | 'confirmed'
   | 'cancelled_by_student'
+  | 'cancelled_by_instructor'
   | 'rescheduled'
   | 'completed'
+  | 'no_show_student'
+  | 'no_show_instructor'
 export type SessionStatus = 'scheduled' | 'ready' | 'in_progress' | 'completed' | 'cancelled'
 export type AttendanceStatus = 'pending' | 'present' | 'late' | 'absent' | 'excused'
-export type HomeworkStatus = 'published' | 'submitted' | 'late_submitted' | 'graded' | 'overdue'
+export type HomeworkStatus =
+  | 'draft'
+  | 'published'
+  | 'submitted'
+  | 'late_submitted'
+  | 'graded'
+  | 'returned_for_revision'
+  | 'overdue'
 export type NotificationType = 'booking' | 'homework' | 'grade' | 'support' | 'system'
+
+export interface TeachingHistoryEntry {
+  id: string
+  title: string
+  institution: string
+  period: string
+  description: string
+  auto_generated?: boolean
+}
+
+export interface TimeOffBlock {
+  id: string
+  instructor_id: string
+  start_at: string
+  end_at: string
+  reason: string
+  created_at: string
+}
+
+export interface HomeworkTemplate {
+  id: string
+  instructor_id: string
+  title: string
+  instructions: string
+  language: string
+  max_grade: number
+  rubric_notes: string
+  created_at: string
+}
+
+export interface ClassMessage {
+  id: string
+  instructor_id: string
+  student_id: string
+  sender_id: string
+  sender_role: UserRole
+  body: string
+  created_at: string
+}
+
+export interface ReviewModerationRequest {
+  id: string
+  review_id: string
+  instructor_id: string
+  reason: string
+  status: 'pending' | 'resolved'
+  created_at: string
+}
 
 export interface UserRecord {
   id: string
@@ -32,6 +90,10 @@ export interface UserRecord {
   hourly_rate: number
   teaching_languages: string[]
   learning_goal: string
+  resume_file_name: string
+  certifications: string[]
+  teaching_history: TeachingHistoryEntry[]
+  rejection_reason: string | null
   is_approved: boolean
   is_active: boolean
 }
@@ -54,6 +116,10 @@ export interface UserResponse {
   hourly_rate: number
   teaching_languages: string[]
   learning_goal: string
+  resume_file_name: string
+  certifications: string[]
+  teaching_history: TeachingHistoryEntry[]
+  rejection_reason: string | null
   is_approved: boolean
   is_active: boolean
 }
@@ -209,6 +275,10 @@ export function toUserResponse(user: UserRecord): UserResponse {
     hourly_rate: user.hourly_rate,
     teaching_languages: [...user.teaching_languages],
     learning_goal: user.learning_goal,
+    resume_file_name: user.resume_file_name,
+    certifications: [...user.certifications],
+    teaching_history: user.teaching_history.map((item) => ({ ...item })),
+    rejection_reason: user.rejection_reason,
     is_approved: user.is_approved,
     is_active: user.is_active,
   }
@@ -225,6 +295,11 @@ export const evaluationsById = new Map<string, EvaluationRecord>()
 export const weakAreasById = new Map<string, WeakAreaRecord>()
 export const notificationsById = new Map<string, NotificationRecord>()
 export const favoritesByStudentId = new Map<string, Set<string>>()
+export const timeOffById = new Map<string, TimeOffBlock>()
+export const homeworkTemplatesById = new Map<string, HomeworkTemplate>()
+export const messagesById = new Map<string, ClassMessage>()
+export const reviewModerationById = new Map<string, ReviewModerationRequest>()
+export const instructorStudentNotes = new Map<string, string>()
 
 export const platformSettings: PlatformSettings = {
   institute_name: 'مؤسسه آموزش آنلاین',
@@ -254,6 +329,10 @@ export function createUser(params: {
   hourly_rate?: number
   teaching_languages?: string[]
   learning_goal?: string
+  resume_file_name?: string
+  certifications?: string[]
+  teaching_history?: TeachingHistoryEntry[]
+  rejection_reason?: string | null
   is_approved?: boolean
   is_active?: boolean
 }): UserRecord {
@@ -277,6 +356,10 @@ export function createUser(params: {
     hourly_rate: params.hourly_rate ?? 0,
     teaching_languages: params.teaching_languages ? [...params.teaching_languages] : [],
     learning_goal: params.learning_goal ?? '',
+    resume_file_name: params.resume_file_name ?? '',
+    certifications: params.certifications ? [...params.certifications] : [],
+    teaching_history: params.teaching_history ? params.teaching_history.map((e) => ({ ...e })) : [],
+    rejection_reason: params.rejection_reason ?? null,
     is_approved: params.is_approved ?? false,
     is_active: params.is_active ?? true,
   }
@@ -307,6 +390,21 @@ export function deleteUser(user: UserRecord): void {
   for (const [notifId, notif] of notificationsById.entries()) {
     if (notif.user_id === user.id) {
       notificationsById.delete(notifId)
+    }
+  }
+  for (const [blockId, block] of timeOffById.entries()) {
+    if (block.instructor_id === user.id) {
+      timeOffById.delete(blockId)
+    }
+  }
+  for (const [tplId, tpl] of homeworkTemplatesById.entries()) {
+    if (tpl.instructor_id === user.id) {
+      homeworkTemplatesById.delete(tplId)
+    }
+  }
+  for (const [msgId, msg] of messagesById.entries()) {
+    if (msg.instructor_id === user.id || msg.student_id === user.id) {
+      messagesById.delete(msgId)
     }
   }
 }
@@ -570,6 +668,26 @@ export function seedInitialPlatformData(): void {
       teaching_languages: ['انگلیسی', 'آلمانی'],
       short_summary: 'مدرس تخصصی آیلتس و مکالمه تجاری با ۸ سال سابقه تدریس بین‌المللی',
       bio: 'دارای مدرک CELTA و کارشناسی ارشد آموزش زبان انگلیسی. تمرکز من بر تقویت هم‌زمان روانی مکالمه، دقت گرامری و آماده‌سازی هدفمند برای آزمون‌های آیلتس آکادمیک و جنرال است.',
+      resume_file_name: 'sara-karimi-celta-cv.pdf',
+      certifications: ['CELTA Cambridge', 'IELTS Band 8.5', 'TTC'],
+      teaching_history: [
+        {
+          id: 'hist-1',
+          title: 'مدرس ارشد دوره‌های آیلتس و مکالمه',
+          institution: 'مؤسسه آموزش آنلاین',
+          period: '۱۴۰۰ تاکنون',
+          description: 'برگزاری بیش از ۴۵۰ جلسه آنلاین آمادگی آزمون آیلتس آکادمیک و جنرال.',
+          auto_generated: false,
+        },
+        {
+          id: 'hist-2',
+          title: 'تکمیل خودکار جلسه تعیین سطح آیلتس (نیلوفر مرادی)',
+          institution: 'ثبت خودکار پلتفرم',
+          period: 'این هفته',
+          description: 'ثبت سیستمی از سوابق جلسات تکمیل‌شده در پلتفرم.',
+          auto_generated: true,
+        },
+      ],
       is_approved: true,
     })
     const amir = createUser({
@@ -584,6 +702,8 @@ export function seedInitialPlatformData(): void {
       teaching_languages: ['انگلیسی', 'فرانسوی'],
       short_summary: 'دکتری زبان‌شناسی کاربردی، مدرس دوره‌های پیشرفته تافل و مکالمه',
       bio: 'بیش از ۱۱ سال تجربه تدریس در مؤسسات معتبر و طراحی برنامه شخصی‌سازی‌شده برای متقاضیان مهاجرت تحصیلی و کاری.',
+      resume_file_name: 'amir-rezaei-phd-cv.pdf',
+      certifications: ['PhD Applied Linguistics', 'TEFL'],
       is_approved: true,
     })
     const mina = createUser({
@@ -664,9 +784,48 @@ export function seedInitialPlatformData(): void {
       created_at: isoHoursFromNow(-120),
     })
 
+    // Add 1 TODAY slot + booking for demo student & sara so instructor dashboard has a live today class
+    const todaySlotId = crypto.randomUUID()
+    const todayStart = isoDayHour(0, 18)
+    const todayEnd = isoDayHour(0, 19)
+    const todayBookingId = crypto.randomUUID()
+    slotsById.set(todaySlotId, {
+      id: todaySlotId,
+      instructor_id: sara.id,
+      start_at: todayStart,
+      end_at: todayEnd,
+      is_booked: true,
+      booked_by_booking_id: todayBookingId,
+    })
+    bookingsById.set(todayBookingId, {
+      id: todayBookingId,
+      student_id: demoStudent.id,
+      instructor_id: sara.id,
+      slot_id: todaySlotId,
+      start_at: todayStart,
+      end_at: todayEnd,
+      is_trial: false,
+      note: 'تمرین شبیه‌سازی کامل IELTS Speaking Part 2 و ۳',
+      status: 'confirmed',
+      session_status: 'ready',
+      attendance: 'pending',
+      attendance_dispute_reason: null,
+      join_url: `https://classroom.institute.local/room/${todayBookingId}`,
+      recording_url: null,
+      materials: [
+        {
+          id: crypto.randomUUID(),
+          title: 'چک‌لیست امتیازدهی معیار Fluency & Coherence',
+          kind: 'pdf',
+          summary: 'شاخص‌های ارزیابی نمره ۷ تا ۸.۵ در آزمون آیلتس',
+        },
+      ],
+      created_at: isoHoursFromNow(-20),
+    })
+
     // Add 1 upcoming booked session for demo student
     const saraSlots = getInstructorSlots(sara.id)
-    const upcomingSlot = saraSlots[1]
+    const upcomingSlot = saraSlots.find((s) => !s.is_booked)
     if (upcomingSlot) {
       const upBookingId = crypto.randomUUID()
       upcomingSlot.is_booked = true
@@ -699,6 +858,92 @@ export function seedInitialPlatformData(): void {
     }
 
     seedStarterLearningDataForStudent(demoStudent.id)
+
+    // Seed 1 submitted homework awaiting Sara's grading
+    const submittedHwId = crypto.randomUUID()
+    homeworkById.set(submittedHwId, {
+      id: submittedHwId,
+      student_id: demoStudent.id,
+      instructor_id: sara.id,
+      booking_id: todayBookingId,
+      title: 'تحلیل نمودار Writing Task 1 — تغییرات انرژی‌های تجدیدپذیر',
+      instructions:
+        'گزارش ۱۵۰ تا ۱۸۰ کلمه‌ای درباره روند مصرف انرژی در سه کشور بنویسید و از ساختارهای مقایسه‌ای استاندارد استفاده کنید.',
+      language: 'انگلیسی',
+      due_at: isoHoursFromNow(18),
+      status: 'submitted',
+      attachment_name: 'ielts-chart-sample.pdf',
+      submission_text:
+        'The bar chart illustrates the proportion of renewable energy consumption across three European nations between 2010 and 2022. Overall, all three countries experienced a steady upward trend, with Sweden consistently recording the highest share.',
+      submission_file_name: 'niloofar-task1-report.pdf',
+      submitted_at: isoHoursFromNow(-3),
+      grade: null,
+      max_grade: 20,
+      feedback: '',
+      created_at: isoHoursFromNow(-30),
+    })
+
+    // Seed reusable homework templates for Sara (FR-P-17)
+    const tpl1Id = crypto.randomUUID()
+    homeworkTemplatesById.set(tpl1Id, {
+      id: tpl1Id,
+      instructor_id: sara.id,
+      title: 'تمرین نگارش مقاله موافق/مخالف (IELTS Writing Task 2)',
+      instructions:
+        'یک مقاله ۲۵۰ کلمه‌ای شامل مقدمه، دو پاراگراف بدنه با مثال مشخص و نتیجه‌گیری درباره موضوع جلسه بنویسید.',
+      language: 'انگلیسی',
+      max_grade: 20,
+      rubric_notes: 'Task Response (5) + Coherence (5) + Lexical Resource (5) + Grammar (5)',
+      created_at: isoHoursFromNow(-100),
+    })
+    const tpl2Id = crypto.randomUUID()
+    homeworkTemplatesById.set(tpl2Id, {
+      id: tpl2Id,
+      instructor_id: sara.id,
+      title: 'پادکست‌خوانی و خلاصه‌گویی صوتی ۳ دقیقه‌ای',
+      instructions:
+        'پادکست پیوست‌شده را دو بار گوش دهید و نکات کلیدی را با صدای خود در قالب فایل صوتی ۳ دقیقه‌ای یا متن خلاصه ارسال کنید.',
+      language: 'انگلیسی',
+      max_grade: 20,
+      rubric_notes: 'دقت درک مطلب، تلفظ کلمات کلیدی و استفاده از اصطلاحات جدید',
+      created_at: isoHoursFromNow(-80),
+    })
+
+    // Seed starter message thread between Sara and Niloofar (FR-P-15)
+    const msg1Id = crypto.randomUUID()
+    messagesById.set(msg1Id, {
+      id: msg1Id,
+      instructor_id: sara.id,
+      student_id: demoStudent.id,
+      sender_id: demoStudent.id,
+      sender_role: 'student',
+      body: 'سلام استاد کریمی، فایل گزارش Writing Task 1 را ارسال کردم. ممنون می‌شوم پیش از جلسه امروز بررسی کنید.',
+      created_at: isoHoursFromNow(-3),
+    })
+    const msg2Id = crypto.randomUUID()
+    messagesById.set(msg2Id, {
+      id: msg2Id,
+      instructor_id: sara.id,
+      student_id: demoStudent.id,
+      sender_id: sara.id,
+      sender_role: 'instructor',
+      body: 'سلام نیلوفر جان، فایل را دریافت کردم؛ در جلسه امروز دقیق بررسی می‌کنیم و نکات تکمیلی را هم در صندوق تکالیف می‌نویسم.',
+      created_at: isoHoursFromNow(-2),
+    })
+
+    instructorStudentNotes.set(
+      `${sara.id}:${demoStudent.id}`,
+      'زبان‌آموز هدفمند برای آیلتس ۷.۵؛ روی کاهش مکث در Speaking Part 2 و حروف اضافه زمانی تمرکز شود.',
+    )
+
+    createNotification({
+      user_id: sara.id,
+      title: 'تکلیف جدید برای تصحیح ارسال شد',
+      message: 'نیلوفر مرادی تکلیف «تحلیل نمودار Writing Task 1» را ارسال کرده است.',
+      type: 'homework',
+      link: '/dashboard/homework/new',
+    })
+
     favoritesByStudentId.set(demoStudent.id, new Set([sara.id]))
   }
 }

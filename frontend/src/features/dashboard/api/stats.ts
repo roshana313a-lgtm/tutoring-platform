@@ -11,6 +11,51 @@ export interface InstructorStats {
   today_classes: number
   pending_grading: number
   total_students: number
+  upcoming_bookings?: Array<{
+    id: string
+    student_id: string
+    student_name: string
+    student_level: string
+    student_goal: string
+    start_at: string
+    end_at: string
+    is_trial: boolean
+    note: string
+    status: string
+    session_status: string
+    attendance: string
+    join_url: string
+  }>
+  pending_homework_list?: Array<{
+    id: string
+    title: string
+    student_name: string
+    submitted_at: string | null
+    status: string
+    max_grade: number
+  }>
+  average_rating?: number | null
+  review_count?: number
+  completed_classes?: number
+  gross_earnings?: number
+  commission_rate?: number
+  net_earnings?: number
+  currency?: string
+  open_slots_count?: number
+  recent_reviews?: Array<{
+    id: string
+    student_name: string
+    rating: number
+    comment: string
+    created_at: string
+  }>
+  rejection_reason?: string | null
+  approval_checklist?: {
+    has_profile_info: boolean
+    has_resume: boolean
+    has_rate_and_languages: boolean
+    has_open_slots: boolean
+  }
 }
 
 export interface StudentStats {

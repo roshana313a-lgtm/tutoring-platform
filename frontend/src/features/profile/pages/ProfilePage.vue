@@ -9,8 +9,9 @@ import { formatNumber } from '../../../i18n/format'
 import { useToast } from '../../../shared/ui/useToast'
 import BaseBanner from '../../auth/components/BaseBanner.vue'
 import { useAuthStore } from '../../auth/stores/useAuthStore'
-import type { ProfileUpdatePayload } from '../../auth/api/auth'
+import type { ProfileUpdatePayload, TeachingHistoryEntry } from '../../auth/api/auth'
 import { resolveMediaUrl } from '../../../shared/api/media'
+import { uploadInstructorResume } from '../../instructor/api/instructor'
 import { uploadAvatar } from '../api/avatar'
 
 const auth = useAuthStore()
@@ -123,6 +124,19 @@ const avatarUploading = ref(false)
 const avatarError = ref('')
 let previewObjectUrl: string | null = null
 
+const resumeFileName = ref(auth.user?.resume_file_name ?? '')
+const resumeUploading = ref(false)
+const resumeError = ref('')
+const certificationsInput = ref((auth.user?.certifications ?? []).join(', '))
+const teachingHistory = ref<TeachingHistoryEntry[]>(
+  (auth.user?.teaching_history ?? []).map((entry) => ({ ...entry })),
+)
+const instructorExtrasDirty = ref(false)
+const newHistoryTitle = ref('')
+const newHistoryInstitution = ref('')
+const newHistoryPeriod = ref('')
+const newHistoryDescription = ref('')
+
 const summaryLength = computed(() => String(shortSummary.value ?? '').length)
 
 const completionPercent = computed(() => {
@@ -183,14 +197,64 @@ async function onAvatarSelected(event: Event): Promise<void> {
   }
 }
 
+async function onResumeSelected(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+
+  resumeError.value = ''
+  resumeUploading.value = true
+  try {
+    const res = await uploadInstructorResume(file)
+    resumeFileName.value = res.resume_file_name
+    if (auth.user) {
+      auth.user = { ...auth.user, resume_file_name: res.resume_file_name }
+    }
+    toast.success(t('instructor.profileExtra.resumeSuccess'))
+  } catch {
+    resumeError.value = t('instructor.profileExtra.resumeError')
+    toast.error(resumeError.value)
+  } finally {
+    resumeUploading.value = false
+  }
+}
+
+function addHistoryEntry(): void {
+  if (!newHistoryTitle.value.trim()) return
+  teachingHistory.value.unshift({
+    id: `hist-${Date.now()}`,
+    title: newHistoryTitle.value.trim(),
+    institution: newHistoryInstitution.value.trim(),
+    period: newHistoryPeriod.value.trim(),
+    description: newHistoryDescription.value.trim(),
+    auto_generated: false,
+  })
+  instructorExtrasDirty.value = true
+  newHistoryTitle.value = ''
+  newHistoryInstitution.value = ''
+  newHistoryPeriod.value = ''
+  newHistoryDescription.value = ''
+}
+
+function removeHistoryEntry(id: string): void {
+  teachingHistory.value = teachingHistory.value.filter((entry) => entry.id !== id)
+  instructorExtrasDirty.value = true
+}
+
 watch(
   () => auth.user,
   (user, previous) => {
     if (!user) return
     // An avatar-only store update must not wipe unsaved form edits.
-    if (previous?.id !== user.id) resetForm({ values: initialValues() })
+    if (previous?.id !== user.id) {
+      resetForm({ values: initialValues() })
+      certificationsInput.value = (user.certifications ?? []).join(', ')
+      teachingHistory.value = (user.teaching_history ?? []).map((entry) => ({ ...entry }))
+      instructorExtrasDirty.value = false
+    }
     avatarUrl.value = user.avatar_url ?? ''
     avatarPreview.value = resolveMediaUrl(user.avatar_url)
+    resumeFileName.value = user.resume_file_name ?? ''
   },
 )
 
@@ -226,6 +290,14 @@ const onSubmit = handleSubmit(async (values) => {
     payload.education_level = values.education_level
     payload.short_summary = values.short_summary
     if (values.bio) payload.bio = values.bio
+    if (instructorExtrasDirty.value) {
+      const certs = certificationsInput.value
+        .split(/[,،]+/)
+        .map((c) => c.trim())
+        .filter(Boolean)
+      payload.certifications = certs
+      payload.teaching_history = teachingHistory.value
+    }
   }
 
   try {
@@ -441,6 +513,97 @@ const onSubmit = handleSubmit(async (values) => {
             :placeholder="t('student.profileExtra.bioPlaceholder')"
           ></textarea>
         </label>
+
+        <div class="section-title" data-test="instructor-credentials-section">
+          <h3>{{ t('instructor.profileExtra.credentialsTitle') }}</h3>
+          <p>{{ t('instructor.profileExtra.credentialsHint') }}</p>
+        </div>
+
+        <div class="field-grid">
+          <label class="field">
+            <span class="field-label">{{ t('instructor.profileExtra.resumeLabel') }}</span>
+            <input
+              data-test="resume-upload"
+              type="file"
+              accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+              :disabled="resumeUploading"
+              @change="onResumeSelected"
+            />
+            <span class="upload-hint">
+              {{
+                resumeUploading
+                  ? t('instructor.profileExtra.resumeUploading')
+                  : resumeFileName
+                    ? t('instructor.profileExtra.resumeCurrent', { name: resumeFileName })
+                    : t('instructor.profileExtra.resumeNone')
+              }}
+            </span>
+            <span v-if="resumeError" class="field-error" role="alert">{{ resumeError }}</span>
+          </label>
+
+          <label class="field">
+            <span class="field-label">{{ t('instructor.profileExtra.certificationsLabel') }}</span>
+            <input
+              v-model="certificationsInput"
+              data-test="certifications-input"
+              type="text"
+              :placeholder="t('instructor.profileExtra.certificationsPlaceholder')"
+              @input="instructorExtrasDirty = true"
+            />
+          </label>
+        </div>
+
+        <div class="history-box" data-test="teaching-history-section">
+          <span class="field-label">{{ t('instructor.profileExtra.historyTitle') }}</span>
+
+          <div class="history-add-grid">
+            <input
+              v-model="newHistoryTitle"
+              type="text"
+              :placeholder="t('instructor.profileExtra.historyTitlePlaceholder')"
+            />
+            <input
+              v-model="newHistoryInstitution"
+              type="text"
+              :placeholder="t('instructor.profileExtra.historyInstitutionPlaceholder')"
+            />
+            <input
+              v-model="newHistoryPeriod"
+              type="text"
+              :placeholder="t('instructor.profileExtra.historyPeriodPlaceholder')"
+            />
+            <input
+              v-model="newHistoryDescription"
+              type="text"
+              :placeholder="t('instructor.profileExtra.historyDescPlaceholder')"
+            />
+            <button type="button" class="history-add-btn" @click="addHistoryEntry">
+              {{ t('instructor.profileExtra.historyAdd') }}
+            </button>
+          </div>
+
+          <ul v-if="teachingHistory.length > 0" class="history-list">
+            <li v-for="entry in teachingHistory" :key="entry.id" class="history-item">
+              <div class="history-info">
+                <div class="history-head">
+                  <strong>{{ entry.title }}</strong>
+                  <span v-if="entry.auto_generated" class="auto-badge">
+                    {{ t('instructor.profileExtra.historyAutoBadge') }}
+                  </span>
+                </div>
+                <span class="history-meta">{{ entry.institution }} — {{ entry.period }}</span>
+                <p v-if="entry.description" class="history-desc">{{ entry.description }}</p>
+              </div>
+              <button
+                type="button"
+                class="history-del-btn"
+                @click="removeHistoryEntry(entry.id)"
+              >
+                {{ t('instructor.profileExtra.historyRemove') }}
+              </button>
+            </li>
+          </ul>
+        </div>
       </template>
 
       <div class="form-actions">
@@ -727,6 +890,100 @@ textarea {
 .save-button:disabled {
   cursor: not-allowed;
   opacity: 0.65;
+}
+
+.history-box {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+
+.history-add-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+}
+
+.history-add-grid input {
+  background: var(--card-bg);
+}
+
+.history-add-btn {
+  padding: 10px 14px;
+  border: 1px solid var(--primary);
+  border-radius: var(--radius);
+  background: var(--primary-light);
+  color: var(--primary);
+  font-weight: 700;
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+}
+
+.history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.history-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card-bg);
+}
+
+.history-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.auto-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--primary-light);
+  color: var(--primary);
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+
+.history-meta {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+}
+
+.history-desc {
+  margin: 4px 0 0;
+  font-size: var(--font-size-xs);
+  color: var(--text);
+}
+
+.history-del-btn {
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--error);
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+}
+
+html[dir='ltr'] .field {
+  text-align: left;
 }
 
 @media (max-width: 600px) {
