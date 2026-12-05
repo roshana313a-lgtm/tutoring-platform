@@ -176,3 +176,31 @@ is never brought up to date by any other means.
 5. **Migrations are reversible where practical.** Implement `downgrade()` alongside
    `upgrade()`, and migrate from the repository root so the Alembic configuration is
    resolved correctly.
+
+---
+
+## 7. Development Workflow & TDD
+
+Every feature follows a spec-driven and test-driven development lifecycle across
+requirements, user experience design, implementation, and automated verification.
+
+1. **Mandatory Documentation & End-to-End Verification Rule:**
+   **For every new feature, you MUST generate or update the User Journey, User Flow documentation, and write corresponding End-to-End (E2E) tests. No feature is considered complete without E2E tests covering its critical user flows.**
+2. **Documentation First & Living Sync:**
+   - Update `docs/requirements/SRS.md` and `docs/requirements/User_Journeys_and_Flows.md`
+     whenever a new capability, route, or role workflow is introduced or modified.
+   - Keep `Task-List.md` synchronized with feature progress.
+3. **Multi-Layer Testing Discipline:**
+   - **Unit & Component Tests:** Write Vitest (`@vue/test-utils`) and backend tests
+     covering business rules, form validation (`zod`), and UI state transitions before
+     or alongside implementation.
+   - **End-to-End (E2E) Tests:** Place Playwright E2E specs under `e2e/tests/` (and
+     verify via `npx playwright test`) for all critical journeys across Student,
+     Instructor, and Admin roles before marking any feature complete.
+4. **Definition of Done (DoD):**
+   - Lint and strict type-check pass (`npm run lint`, `npm run build`).
+   - All unit/integration tests pass (`npm test`).
+   - All Playwright E2E suites pass (`npx playwright test`).
+   - Documentation (`SRS.md` and `User_Journeys_and_Flows.md`) accurately reflects the
+     implemented User Journeys, User Flows, and Feature Lists.
+

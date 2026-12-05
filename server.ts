@@ -10,25 +10,35 @@ import multer from 'multer'
 import { z } from 'zod'
 
 import {
+  auditEvents,
+  bookingHistoryById,
   bookingsById,
   complaintsById,
   createNotification,
   createUser,
-  deleteUser,
   evaluationsById,
   favoritesByStudentId,
   getInstructorRatingStats,
   getInstructorSlots,
+  getMaskedPaymentConfig,
+  getMaskedSmtpConfig,
   homeworkById,
   homeworkTemplatesById,
   instructorStudentNotes,
   messagesById,
+  notificationTemplates,
   notificationsById,
+  paymentSettings,
   platformSettings,
+  policyRetentionSettings,
+  recordAuditEvent,
+  recordBookingHistory,
   reviewModerationById,
   reviewsById,
   seedWeeklySlotsForInstructor,
   slotsById,
+  smtpSettings,
+  taxonomyById,
   timeOffById,
   toUserResponse,
   usersByEmail,
@@ -43,6 +53,7 @@ import {
   type HomeworkTemplate,
   type ReviewModerationRequest,
   type ReviewRecord,
+  type TaxonomyItem,
   type TimeOffBlock,
   type UserRecord,
   type UserRole,
@@ -238,6 +249,103 @@ const complaintCreateSchema = z.object({
 
 const complaintStatusUpdateSchema = z.object({
   status: z.enum(['in_progress', 'resolved']),
+})
+
+const adminComplaintUpdateSchema = z.object({
+  status: z.enum(['open', 'in_progress', 'resolved']).optional(),
+  admin_reply: z.string().max(2000).optional(),
+  internal_note: z.string().max(2000).optional(),
+  assigned_to: z.string().max(120).nullable().optional(),
+})
+
+const adminUserUpdateSchema = z
+  .object({
+    full_name: z.string().trim().min(1).max(255).optional(),
+    phone_number: z.string().trim().max(50).optional(),
+    timezone: z.string().trim().max(64).optional(),
+    current_level: z.string().trim().max(64).optional(),
+    hourly_rate: z.number().int().min(0).max(1_000_000_000).optional(),
+    education_level: z.string().trim().max(64).optional(),
+  })
+  .strict()
+
+const createAdminSchema = z.object({
+  email: z.string().trim().email(),
+  password: z.string().min(8).max(128),
+  full_name: z.string().trim().min(1).max(255),
+  phone_number: z.string().trim().max(50).optional().default(''),
+})
+
+const instructorRejectSchema = z.object({
+  reason: z.string().trim().max(1000).optional(),
+})
+
+const taxonomyCreateSchema = z.object({
+  kind: z.enum(['language', 'level', 'subject']),
+  code: z.string().trim().min(1).max(40),
+  label_fa: z.string().trim().min(1).max(100),
+  label_en: z.string().trim().min(1).max(100),
+  active: z.boolean().optional().default(true),
+})
+
+const taxonomyUpdateSchema = z.object({
+  label_fa: z.string().trim().min(1).max(100).optional(),
+  label_en: z.string().trim().min(1).max(100).optional(),
+  active: z.boolean().optional(),
+})
+
+const adminAttendanceCorrectionSchema = z.object({
+  attendance: z.enum(['present', 'late', 'absent', 'excused']),
+  reason: z.string().trim().min(3).max(500),
+})
+
+const adminBookingCancelSchema = z.object({
+  reason: z.string().trim().min(3).max(500),
+})
+
+const adminReviewModerateSchema = z.object({
+  moderation_status: z.enum(['published', 'hidden', 'rejected']),
+  reason: z.string().trim().min(2).max(500),
+})
+
+const smtpUpdateSchema = z.object({
+  host: z.string().trim().min(1).max(255),
+  port: z.number().int().min(1).max(65535),
+  username: z.string().trim().max(255),
+  password: z.string().max(500).optional(),
+  sender_name: z.string().trim().min(1).max(120),
+  sender_email: z.string().trim().email(),
+  use_tls: z.boolean(),
+})
+
+const smtpTestSchema = z.object({
+  recipient_email: z.string().trim().email(),
+})
+
+const paymentUpdateSchema = z.object({
+  provider: z.enum(['zarinpal', 'idpay', 'stripe', 'manual']),
+  merchant_id: z.string().trim().max(120),
+  secret_key: z.string().max(500).optional(),
+  webhook_secret: z.string().max(500).optional(),
+  currency: z.string().trim().min(1).max(16),
+  enabled_methods: z.array(z.string().trim().min(1).max(40)).max(10),
+  sandbox_mode: z.boolean(),
+})
+
+const policyRetentionUpdateSchema = z.object({
+  late_submission_policy: z.enum(['allow_marked_late', 'block_after_deadline']),
+  refund_policy: z.enum(['full_within_window', 'credit_only', 'manual_review']),
+  booking_horizon_days: z.number().int().min(1).max(365),
+  retention_accounts_days: z.number().int().min(30).max(3650),
+  retention_audit_days: z.number().int().min(30).max(3650),
+  retention_recordings_days: z.number().int().min(7).max(3650),
+})
+
+const notificationTemplateUpdateSchema = z.object({
+  channel_email: z.boolean(),
+  channel_in_app: z.boolean(),
+  subject_fa: z.string().trim().min(1).max(200),
+  body_fa: z.string().trim().min(1).max(1000),
 })
 
 const bookingCreateSchema = z.object({
@@ -525,10 +633,24 @@ app.post(
 app.use('/media', express.static(MEDIA_DIR))
 
 // Complaints
+function sanitizeComplaintForUser(complaint: ComplaintRecord) {
+  return {
+    id: complaint.id,
+    user_id: complaint.user_id,
+    subject: complaint.subject,
+    description: complaint.description,
+    status: complaint.status,
+    admin_reply: complaint.admin_reply,
+    responded_at: complaint.responded_at,
+    created_at: complaint.created_at,
+  }
+}
+
 app.get('/api/v1/complaints/mine', requireAuth, (req: AuthedRequest, res) => {
   const mine = Array.from(complaintsById.values())
     .filter((c) => c.user_id === req.currentUser!.id)
     .sort((a, b) => b.created_at.localeCompare(a.created_at))
+    .map(sanitizeComplaintForUser)
   res.json(mine)
 })
 
@@ -544,6 +666,10 @@ app.post('/api/v1/complaints', requireAuth, (req: AuthedRequest, res) => {
     subject: parsed.data.subject,
     description: parsed.data.description,
     status: 'open',
+    admin_reply: '',
+    internal_note: '',
+    assigned_to: null,
+    responded_at: null,
     created_at: new Date().toISOString(),
   }
   complaintsById.set(complaint.id, complaint)
@@ -554,7 +680,13 @@ app.post('/api/v1/complaints', requireAuth, (req: AuthedRequest, res) => {
     type: 'support',
     link: '/dashboard/support',
   })
-  res.status(201).json(complaint)
+  res.status(201).json(sanitizeComplaintForUser(complaint))
+})
+
+// Public-authed Taxonomy endpoint (FR-A-04)
+app.get('/api/v1/taxonomy', requireAuth, (_req, res) => {
+  const items = Array.from(taxonomyById.values()).filter((item) => item.active)
+  res.json(items)
 })
 
 // Notifications
@@ -591,14 +723,32 @@ app.get('/api/v1/dashboard/admin/stats', requireRole('admin'), (_req, res) => {
   const openComplaints = Array.from(complaintsById.values()).filter(
     (c) => c.status === 'open',
   ).length
-  const activeClasses = Array.from(bookingsById.values()).filter(
+  const allBookings = Array.from(bookingsById.values())
+  const activeClasses = allBookings.filter(
     (b) => b.status === 'confirmed' || b.status === 'rescheduled',
   ).length
+  const completedBookings = allBookings.filter((b) => b.status === 'completed')
+  const totalRevenue = completedBookings.reduce((sum, booking) => {
+    const instructor = usersById.get(booking.instructor_id)
+    const rate = instructor?.hourly_rate || platformSettings.default_hourly_rate || 0
+    const durationHours = Math.max(
+      0.5,
+      (Date.parse(booking.end_at) - Date.parse(booking.start_at)) / 3600000 || 1,
+    )
+    return sum + Math.round(rate * durationHours)
+  }, 0)
+  const activeUsersCount = users.filter((u) => u.is_active).length
+
   res.json({
     pending_instructors: pendingInstructors,
     total_users: users.length,
     active_classes: activeClasses,
     open_complaints: openComplaints,
+    uptime_seconds: Math.max(1, Math.round(process.uptime())),
+    uptime_percent: 99.9,
+    active_users_count: activeUsersCount,
+    total_revenue: totalRevenue,
+    currency: platformSettings.currency,
   })
 })
 
@@ -630,9 +780,38 @@ app.get('/api/v1/dashboard/instructor/stats', requireRole('instructor'), (req: A
     (s) => !s.is_booked && new Date(s.start_at).getTime() > Date.now(),
   ).length
 
-  const grossEarnings = completedBookings.length * (instructor.hourly_rate || platformSettings.default_hourly_rate)
+  const rate = instructor.hourly_rate || platformSettings.default_hourly_rate
   const commissionRate = platformSettings.commission_rate
+  const grossEarnings = completedBookings.length * rate
   const netEarnings = Math.round(grossEarnings * (1 - commissionRate / 100))
+
+  const currentMonthPrefix = new Date().toISOString().slice(0, 7)
+  const monthlyCompletedCount = completedBookings.filter(
+    (b) => b.start_at.slice(0, 7) === currentMonthPrefix,
+  ).length
+  const monthlyGross = monthlyCompletedCount * rate
+  const monthlyEarnings = Math.round(monthlyGross * (1 - commissionRate / 100))
+
+  const hoursTaught = Number(
+    completedBookings
+      .reduce((sum, b) => {
+        const diff = (Date.parse(b.end_at) - Date.parse(b.start_at)) / 3600000
+        return sum + (Number.isFinite(diff) && diff > 0 ? diff : 1)
+      }, 0)
+      .toFixed(1),
+  )
+
+  const dailyClasses7d: Array<{ date: string; count: number }> = []
+  for (let offset = 6; offset >= 0; offset -= 1) {
+    const dayDate = new Date(Date.now() - offset * 86400000).toISOString().slice(0, 10)
+    const count = myBookings.filter(
+      (b) =>
+        b.start_at.slice(0, 10) === dayDate &&
+        b.status !== 'cancelled_by_student' &&
+        b.status !== 'cancelled_by_instructor',
+    ).length
+    dailyClasses7d.push({ date: dayDate, count })
+  }
 
   const recentReviews = Array.from(reviewsById.values())
     .filter((r) => r.instructor_id === instructorId)
@@ -648,11 +827,14 @@ app.get('/api/v1/dashboard/instructor/stats', requireRole('instructor'), (req: A
     average_rating: ratingStats.average_rating,
     review_count: ratingStats.review_count,
     completed_classes: completedBookings.length,
+    hours_taught: hoursTaught,
     gross_earnings: grossEarnings,
+    monthly_earnings: monthlyEarnings,
     commission_rate: commissionRate,
     net_earnings: netEarnings,
     currency: platformSettings.currency,
     open_slots_count: openSlotsCount,
+    daily_classes_7d: dailyClasses7d,
     recent_reviews: recentReviews,
     rejection_reason: instructor.rejection_reason,
     approval_checklist: {
@@ -671,7 +853,8 @@ app.get('/api/v1/dashboard/student/stats', requireRole('student'), (req: AuthedR
     .filter((b) => b.status === 'confirmed' || b.status === 'rescheduled')
     .sort((a, b) => a.start_at.localeCompare(b.start_at))
 
-  const completedClasses = myBookings.filter((b) => b.status === 'completed').length
+  const completedBookings = myBookings.filter((b) => b.status === 'completed')
+  const completedClasses = completedBookings.length
 
   const myHomework = Array.from(homeworkById.values())
     .filter((h) => h.student_id === studentId)
@@ -679,6 +862,9 @@ app.get('/api/v1/dashboard/student/stats', requireRole('student'), (req: AuthedR
   const pendingHomeworkList = myHomework.filter(
     (h) => h.status === 'published' || h.status === 'overdue',
   )
+  const submittedOrGradedCount = myHomework.filter(
+    (h) => h.status === 'submitted' || h.status === 'late_submitted' || h.status === 'graded',
+  ).length
 
   const gradedScores = myHomework
     .filter((h) => h.grade !== null)
@@ -696,12 +882,37 @@ app.get('/api/v1/dashboard/student/stats', requireRole('student'), (req: AuthedR
     (w) => w.student_id === studentId && !w.completed,
   ).length
 
+  const courseProgressPercent = Math.min(
+    100,
+    Math.round(((completedClasses * 2 + submittedOrGradedCount) / 16) * 100),
+  )
+
+  const weeklyStudyHours: Array<{ date: string; hours: number }> = []
+  for (let offset = 6; offset >= 0; offset -= 1) {
+    const dayDate = new Date(Date.now() - offset * 86400000).toISOString().slice(0, 10)
+    const classHours = myBookings
+      .filter((b) => b.status === 'completed' && b.start_at.slice(0, 10) === dayDate)
+      .reduce((sum, b) => {
+        const diff = (Date.parse(b.end_at) - Date.parse(b.start_at)) / 3600000
+        return sum + (Number.isFinite(diff) && diff > 0 ? diff : 1)
+      }, 0)
+    const hwHours = myHomework
+      .filter((h) => h.submitted_at && h.submitted_at.slice(0, 10) === dayDate)
+      .length * 0.5
+    weeklyStudyHours.push({
+      date: dayDate,
+      hours: Number((classHours + hwHours).toFixed(1)),
+    })
+  }
+
   res.json({
     upcoming_classes: upcomingList.length,
     pending_homework: pendingHomeworkList.length,
     average_grade: averageGrade,
     completed_classes: completedClasses,
     weak_areas_count: weakAreasCount,
+    course_progress_percent: courseProgressPercent,
+    weekly_study_hours: weeklyStudyHours,
     next_class: upcomingList[0] ? enrichBooking(upcomingList[0]) : null,
     recent_homework: pendingHomeworkList.slice(0, 3),
   })
@@ -814,7 +1025,7 @@ app.get('/api/v1/instructors/:instructorId', requireAuth, (req: AuthedRequest, r
   const studentFavs = favoritesByStudentId.get(req.currentUser!.id) ?? new Set<string>()
   const slots = getInstructorSlots(instructor.id)
   const reviews = Array.from(reviewsById.values())
-    .filter((r) => r.instructor_id === instructor.id)
+    .filter((r) => r.instructor_id === instructor.id && r.moderation_status === 'published')
     .sort((a, b) => b.created_at.localeCompare(a.created_at))
 
   res.json({
@@ -1116,6 +1327,9 @@ app.post('/api/v1/student/bookings/:bookingId/review', requireRole('student'), (
     student_name: student.full_name.trim() || student.email.split('@')[0],
     rating: parsed.data.rating,
     comment: parsed.data.comment,
+    moderation_status: 'published',
+    moderation_reason: null,
+    moderated_at: null,
     created_at: new Date().toISOString(),
   }
   reviewsById.set(review.id, review)
@@ -1551,6 +1765,7 @@ app.patch(
       sendError(res, 404, 'NOT_FOUND', 'Booking not found')
       return
     }
+    const prevAttendance = booking.attendance
     booking.attendance = parsed.data.attendance
     if (parsed.data.resolve_dispute) {
       booking.attendance_dispute_reason = null
@@ -1558,6 +1773,14 @@ app.patch(
     if (parsed.data.attendance === 'absent' && booking.status === 'confirmed') {
       booking.status = 'no_show_student'
     }
+    recordBookingHistory({
+      booking_id: booking.id,
+      action: 'attendance_recorded',
+      previous_value: prevAttendance,
+      new_value: booking.attendance,
+      actor: req.currentUser!,
+      reason: parsed.data.resolve_dispute ? 'رسیدگی به اعتراض زبان‌آموز توسط مدرس' : 'ثبت حضور و غیاب جلسه',
+    })
     createNotification({
       user_id: booking.student_id,
       title: 'ثبت وضعیت حضور و غیاب کلاس',
@@ -2241,20 +2464,130 @@ app.get('/api/v1/instructor/export/records', requireRole('instructor'), (req: Au
 // Admin routes
 const MANAGED_ROLES = new Set<UserRole>(['student', 'instructor'])
 
-app.get('/api/v1/admin/users', requireRole('admin'), (_req, res) => {
+function csvCell(val: unknown): string {
+  let str = String(val ?? '')
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`
+  }
+  return `"${str.replace(/"/g, '""')}"`
+}
+
+app.get('/api/v1/admin/users', requireRole('admin'), (req, res) => {
+  const includeAdmins = req.query.include_admins === 'true'
   const users = Array.from(usersById.values())
-    .filter((u) => MANAGED_ROLES.has(u.role))
+    .filter((u) => includeAdmins || MANAGED_ROLES.has(u.role))
     .sort((a, b) => b.created_at.localeCompare(a.created_at))
   res.json(users.map(toUserResponse))
 })
 
-app.patch('/api/v1/admin/users/:userId/suspend', requireRole('admin'), (req, res) => {
+app.post('/api/v1/admin/admins', requireRole('admin'), (req: AuthedRequest, res) => {
+  const parsed = createAdminSchema.safeParse(req.body)
+  if (!parsed.success) {
+    sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+    return
+  }
+  const normalizedEmail = parsed.data.email.toLowerCase()
+  if (usersByEmail.has(normalizedEmail)) {
+    sendError(res, 409, 'EMAIL_EXISTS', 'A user with this email already exists')
+    return
+  }
+  const adminUser = createUser({
+    email: normalizedEmail,
+    password: parsed.data.password,
+    role: 'admin',
+    full_name: parsed.data.full_name,
+    phone_number: parsed.data.phone_number,
+    is_approved: true,
+    is_active: true,
+  })
+  recordAuditEvent({
+    actor: req.currentUser!,
+    action: 'admin.create',
+    entity_type: 'user',
+    entity_id: adminUser.id,
+    before: null,
+    after: { email: adminUser.email, role: adminUser.role, full_name: adminUser.full_name },
+  })
+  res.status(201).json(toUserResponse(adminUser))
+})
+
+app.patch('/api/v1/admin/users/:userId', requireRole('admin'), (req: AuthedRequest, res) => {
+  const parsed = adminUserUpdateSchema.safeParse(req.body)
+  if (!parsed.success) {
+    sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+    return
+  }
   const user = usersById.get(String(req.params.userId))
-  if (!user || !MANAGED_ROLES.has(user.role)) {
+  if (!user) {
     sendError(res, 404, 'USER_NOT_FOUND', 'User not found')
     return
   }
+  const before = {
+    full_name: user.full_name,
+    phone_number: user.phone_number,
+    timezone: user.timezone,
+    current_level: user.current_level,
+    hourly_rate: user.hourly_rate,
+    education_level: user.education_level,
+  }
+  const d = parsed.data
+  if (d.full_name !== undefined) user.full_name = d.full_name
+  if (d.phone_number !== undefined) user.phone_number = d.phone_number
+  if (d.timezone !== undefined) user.timezone = d.timezone
+  if (user.role === 'student' && d.current_level !== undefined) {
+    user.current_level = d.current_level
+  }
+  if (user.role === 'instructor') {
+    if (d.hourly_rate !== undefined) user.hourly_rate = d.hourly_rate
+    if (d.education_level !== undefined) user.education_level = d.education_level
+  }
+  recordAuditEvent({
+    actor: req.currentUser!,
+    action: 'user.update',
+    entity_type: 'user',
+    entity_id: user.id,
+    before,
+    after: {
+      full_name: user.full_name,
+      phone_number: user.phone_number,
+      timezone: user.timezone,
+      current_level: user.current_level,
+      hourly_rate: user.hourly_rate,
+      education_level: user.education_level,
+    },
+  })
+  res.json(toUserResponse(user))
+})
+
+app.patch('/api/v1/admin/users/:userId/suspend', requireRole('admin'), (req: AuthedRequest, res) => {
+  const user = usersById.get(String(req.params.userId))
+  if (!user) {
+    sendError(res, 404, 'USER_NOT_FOUND', 'User not found')
+    return
+  }
+  if (user.id === req.currentUser!.id) {
+    sendError(res, 400, 'CANNOT_SUSPEND_SELF', 'Admins cannot suspend their own account')
+    return
+  }
+  const previousActive = user.is_active
   user.is_active = !user.is_active
+  recordAuditEvent({
+    actor: req.currentUser!,
+    action: user.is_active ? 'user.activate' : 'user.suspend',
+    entity_type: 'user',
+    entity_id: user.id,
+    before: { is_active: previousActive },
+    after: { is_active: user.is_active },
+  })
+  createNotification({
+    user_id: user.id,
+    title: user.is_active ? 'فعال‌سازی مجدد حساب' : 'تعلیق موقت حساب کاربری',
+    message: user.is_active
+      ? 'دسترسی حساب کاربری شما توسط مدیر مؤسسه مجدداً فعال شد.'
+      : 'حساب کاربری شما موقتاً توسط مدیر مؤسسه معلق شده است.',
+    type: 'system',
+    link: '/dashboard/profile',
+  })
   res.json(toUserResponse(user))
 })
 
@@ -2262,18 +2595,27 @@ app.get('/api/v1/admin/settings', requireRole('admin'), (_req, res) => {
   res.json({ ...platformSettings })
 })
 
-app.put('/api/v1/admin/settings', requireRole('admin'), (req, res) => {
+app.put('/api/v1/admin/settings', requireRole('admin'), (req: AuthedRequest, res) => {
   const parsed = platformSettingsUpdateSchema.safeParse(req.body)
   if (!parsed.success) {
     sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
     return
   }
+  const before = { ...platformSettings }
   const updates = parsed.data
   for (const [key, value] of Object.entries(updates)) {
     if (value !== undefined) {
       ;(platformSettings as unknown as Record<string, unknown>)[key] = value
     }
   }
+  recordAuditEvent({
+    actor: req.currentUser!,
+    action: 'settings.update',
+    entity_type: 'platform_settings',
+    entity_id: 'global',
+    before,
+    after: { ...platformSettings },
+  })
   res.json({ ...platformSettings })
 })
 
@@ -2291,27 +2633,233 @@ app.get('/api/v1/admin/instructors/pending', requireRole('admin'), (_req, res) =
   res.json(pending.map(toUserResponse))
 })
 
-app.patch('/api/v1/admin/instructors/:instructorId/approve', requireRole('admin'), (req, res) => {
+app.patch('/api/v1/admin/instructors/:instructorId/approve', requireRole('admin'), (req: AuthedRequest, res) => {
   const instructor = usersById.get(String(req.params.instructorId))
   if (!instructor || instructor.role !== 'instructor') {
     sendError(res, 404, 'INSTRUCTOR_NOT_FOUND', 'Instructor not found')
     return
   }
+  const before = { is_approved: instructor.is_approved, rejection_reason: instructor.rejection_reason }
   instructor.is_approved = true
+  instructor.rejection_reason = null
   if (getInstructorSlots(instructor.id).length === 0) {
     seedWeeklySlotsForInstructor(instructor.id, [10, 14, 17])
   }
+  createNotification({
+    user_id: instructor.id,
+    title: 'تأیید پرونده مدرس',
+    message: 'پرونده و مدارک تدریس شما توسط مدیر مؤسسه تأیید شد و اکنون در فهرست کشف مدرسان نمایش داده می‌شوید.',
+    type: 'system',
+    link: '/dashboard/instructor',
+  })
+  recordAuditEvent({
+    actor: req.currentUser!,
+    action: 'instructor.approve',
+    entity_type: 'user',
+    entity_id: instructor.id,
+    before,
+    after: { is_approved: true, rejection_reason: null },
+  })
   res.json(toUserResponse(instructor))
 })
 
-app.patch('/api/v1/admin/instructors/:instructorId/reject', requireRole('admin'), (req, res) => {
+app.patch('/api/v1/admin/instructors/:instructorId/reject', requireRole('admin'), (req: AuthedRequest, res) => {
+  const parsed = instructorRejectSchema.safeParse(req.body ?? {})
+  if (!parsed.success) {
+    sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+    return
+  }
   const instructor = usersById.get(String(req.params.instructorId))
   if (!instructor || instructor.role !== 'instructor') {
     sendError(res, 404, 'INSTRUCTOR_NOT_FOUND', 'Instructor not found')
     return
   }
-  deleteUser(instructor)
-  res.status(204).send()
+  const reason =
+    parsed.data.reason && parsed.data.reason.length > 0
+      ? parsed.data.reason
+      : 'مدارک و اطلاعات پروفایل نیازمند تکمیل و بازبینی مجدد است.'
+  const before = { is_approved: instructor.is_approved, rejection_reason: instructor.rejection_reason }
+  instructor.is_approved = false
+  instructor.rejection_reason = reason
+  createNotification({
+    user_id: instructor.id,
+    title: 'نیاز به تکمیل مدارک مدرس',
+    message: `پرونده شما رد/معلق شد. دلیل: ${reason}`,
+    type: 'system',
+    link: '/dashboard/profile',
+  })
+  recordAuditEvent({
+    actor: req.currentUser!,
+    action: 'instructor.reject',
+    entity_type: 'user',
+    entity_id: instructor.id,
+    before,
+    after: { is_approved: false, rejection_reason: reason },
+    reason,
+  })
+  res.json(toUserResponse(instructor))
+})
+
+app.get('/api/v1/admin/bookings', requireRole('admin'), (_req, res) => {
+  const list = Array.from(bookingsById.values())
+    .sort((a, b) => b.start_at.localeCompare(a.start_at))
+    .map((booking) => ({
+      ...enrichBooking(booking),
+      history: bookingHistoryById.get(booking.id) ?? [],
+    }))
+  res.json(list)
+})
+
+app.patch('/api/v1/admin/bookings/:bookingId/status', requireRole('admin'), (req: AuthedRequest, res) => {
+  const parsed = adminBookingCancelSchema.safeParse(req.body)
+  if (!parsed.success) {
+    sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+    return
+  }
+  const booking = bookingsById.get(String(req.params.bookingId))
+  if (!booking) {
+    sendError(res, 404, 'NOT_FOUND', 'Booking not found')
+    return
+  }
+  const prevStatus = booking.status
+  booking.status = 'cancelled_by_admin'
+  booking.session_status = 'cancelled'
+  const slot = slotsById.get(booking.slot_id)
+  if (slot && slot.booked_by_booking_id === booking.id) {
+    slot.is_booked = false
+    slot.booked_by_booking_id = null
+  }
+  recordBookingHistory({
+    booking_id: booking.id,
+    action: 'admin_cancel',
+    previous_value: prevStatus,
+    new_value: 'cancelled_by_admin',
+    actor: req.currentUser!,
+    reason: parsed.data.reason,
+  })
+  recordAuditEvent({
+    actor: req.currentUser!,
+    action: 'booking.cancel_admin',
+    entity_type: 'booking',
+    entity_id: booking.id,
+    before: { status: prevStatus },
+    after: { status: booking.status },
+    reason: parsed.data.reason,
+  })
+  for (const uid of [booking.student_id, booking.instructor_id]) {
+    createNotification({
+      user_id: uid,
+      title: 'لغو جلسه توسط مدیر مؤسسه',
+      message: `جلسه به دلیل زیر توسط مدیر لغو شد: ${parsed.data.reason}`,
+      type: 'booking',
+      link: uid === booking.instructor_id ? '/dashboard/instructor/classes' : '/dashboard/student/classes',
+    })
+  }
+  res.json({
+    ...enrichBooking(booking),
+    history: bookingHistoryById.get(booking.id) ?? [],
+  })
+})
+
+app.patch('/api/v1/admin/bookings/:bookingId/attendance', requireRole('admin'), (req: AuthedRequest, res) => {
+  const parsed = adminAttendanceCorrectionSchema.safeParse(req.body)
+  if (!parsed.success) {
+    sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+    return
+  }
+  const booking = bookingsById.get(String(req.params.bookingId))
+  if (!booking) {
+    sendError(res, 404, 'NOT_FOUND', 'Booking not found')
+    return
+  }
+  const prevAttendance = booking.attendance
+  booking.attendance = parsed.data.attendance
+  booking.attendance_dispute_reason = null
+  recordBookingHistory({
+    booking_id: booking.id,
+    action: 'admin_attendance_correction',
+    previous_value: prevAttendance,
+    new_value: parsed.data.attendance,
+    actor: req.currentUser!,
+    reason: parsed.data.reason,
+  })
+  recordAuditEvent({
+    actor: req.currentUser!,
+    action: 'booking.attendance_correct',
+    entity_type: 'booking',
+    entity_id: booking.id,
+    before: { attendance: prevAttendance },
+    after: { attendance: parsed.data.attendance },
+    reason: parsed.data.reason,
+  })
+  for (const uid of [booking.student_id, booking.instructor_id]) {
+    createNotification({
+      user_id: uid,
+      title: 'اصلاح وضعیت حضور و غیاب',
+      message: `وضعیت حضور و غیاب جلسه توسط مدیر به «${parsed.data.attendance}» تغییر یافت (${parsed.data.reason}).`,
+      type: 'booking',
+      link: uid === booking.instructor_id ? '/dashboard/instructor/classes' : '/dashboard/student/classes',
+    })
+  }
+  res.json({
+    ...enrichBooking(booking),
+    history: bookingHistoryById.get(booking.id) ?? [],
+  })
+})
+
+app.get('/api/v1/admin/reviews', requireRole('admin'), (_req, res) => {
+  const moderationRequests = Array.from(reviewModerationById.values())
+  const items = Array.from(reviewsById.values())
+    .sort((a, b) => b.created_at.localeCompare(a.created_at))
+    .map((review) => {
+      const instructor = usersById.get(review.instructor_id)
+      const modRequest =
+        moderationRequests.find((m) => m.review_id === review.id && m.status === 'pending') ??
+        moderationRequests.find((m) => m.review_id === review.id) ??
+        null
+      return {
+        ...review,
+        instructor_name: instructor?.full_name.trim() || instructor?.email.split('@')[0] || 'مدرس',
+        instructor_email: instructor?.email ?? '',
+        moderation_request: modRequest,
+      }
+    })
+  res.json(items)
+})
+
+app.patch('/api/v1/admin/reviews/:reviewId/moderate', requireRole('admin'), (req: AuthedRequest, res) => {
+  const parsed = adminReviewModerateSchema.safeParse(req.body)
+  if (!parsed.success) {
+    sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+    return
+  }
+  const review = reviewsById.get(String(req.params.reviewId))
+  if (!review) {
+    sendError(res, 404, 'NOT_FOUND', 'Review not found')
+    return
+  }
+  const prevStatus = review.moderation_status
+  const nowIso = new Date().toISOString()
+  review.moderation_status = parsed.data.moderation_status
+  review.moderation_reason = parsed.data.reason
+  review.moderated_at = nowIso
+  for (const modReq of reviewModerationById.values()) {
+    if (modReq.review_id === review.id && modReq.status === 'pending') {
+      modReq.status = 'resolved'
+      modReq.admin_note = parsed.data.reason
+      modReq.resolved_at = nowIso
+    }
+  }
+  recordAuditEvent({
+    actor: req.currentUser!,
+    action: 'review.moderate',
+    entity_type: 'review',
+    entity_id: review.id,
+    before: { moderation_status: prevStatus },
+    after: { moderation_status: review.moderation_status },
+    reason: parsed.data.reason,
+  })
+  res.json(review)
 })
 
 app.get('/api/v1/admin/complaints', requireRole('admin'), (_req, res) => {
@@ -2331,7 +2879,67 @@ app.get('/api/v1/admin/complaints', requireRole('admin'), (_req, res) => {
   res.json(items)
 })
 
-app.patch('/api/v1/admin/complaints/:complaintId/status', requireRole('admin'), (req, res) => {
+app.patch('/api/v1/admin/complaints/:complaintId', requireRole('admin'), (req: AuthedRequest, res) => {
+  const parsed = adminComplaintUpdateSchema.safeParse(req.body)
+  if (!parsed.success) {
+    sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+    return
+  }
+  const complaint = complaintsById.get(String(req.params.complaintId))
+  if (!complaint) {
+    sendError(res, 404, 'COMPLAINT_NOT_FOUND', 'Complaint not found')
+    return
+  }
+  const before = {
+    status: complaint.status,
+    admin_reply: complaint.admin_reply,
+    assigned_to: complaint.assigned_to,
+  }
+  const d = parsed.data
+  if (d.status !== undefined) complaint.status = d.status
+  if (d.internal_note !== undefined) complaint.internal_note = d.internal_note.trim()
+  if (d.assigned_to !== undefined) complaint.assigned_to = d.assigned_to?.trim() || null
+  let replyUpdated = false
+  if (d.admin_reply !== undefined) {
+    const trimmedReply = d.admin_reply.trim()
+    if (trimmedReply !== complaint.admin_reply) {
+      complaint.admin_reply = trimmedReply
+      complaint.responded_at = trimmedReply ? new Date().toISOString() : complaint.responded_at
+      replyUpdated = Boolean(trimmedReply)
+    }
+  }
+  if (replyUpdated || d.status !== undefined) {
+    createNotification({
+      user_id: complaint.user_id,
+      title: replyUpdated ? 'پاسخ مدیر به تیکت پشتیبانی' : 'به‌روزرسانی وضعیت تیکت پشتیبانی',
+      message: replyUpdated
+        ? `پاسخ رسمی مدیر برای تیکت «${complaint.subject}» ثبت شد.`
+        : `وضعیت تیکت «${complaint.subject}» به‌روزرسانی شد.`,
+      type: 'support',
+      link: '/dashboard/support',
+    })
+  }
+  recordAuditEvent({
+    actor: req.currentUser!,
+    action: 'complaint.update',
+    entity_type: 'complaint',
+    entity_id: complaint.id,
+    before,
+    after: {
+      status: complaint.status,
+      has_admin_reply: Boolean(complaint.admin_reply),
+      assigned_to: complaint.assigned_to,
+    },
+  })
+  const submitter = usersById.get(complaint.user_id)
+  res.json({
+    ...complaint,
+    user_name: submitter ? submitter.full_name.trim() || submitter.email.split('@')[0] : 'Unknown',
+    user_email: submitter?.email ?? 'unknown@institute.com',
+  })
+})
+
+app.patch('/api/v1/admin/complaints/:complaintId/status', requireRole('admin'), (req: AuthedRequest, res) => {
   const parsed = complaintStatusUpdateSchema.safeParse(req.body)
   if (!parsed.success) {
     sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
@@ -2342,6 +2950,7 @@ app.patch('/api/v1/admin/complaints/:complaintId/status', requireRole('admin'), 
     sendError(res, 404, 'COMPLAINT_NOT_FOUND', 'Complaint not found')
     return
   }
+  const prevStatus = complaint.status
   complaint.status = parsed.data.status
   createNotification({
     user_id: complaint.user_id,
@@ -2352,10 +2961,276 @@ app.patch('/api/v1/admin/complaints/:complaintId/status', requireRole('admin'), 
     type: 'support',
     link: '/dashboard/support',
   })
+  recordAuditEvent({
+    actor: req.currentUser!,
+    action: 'complaint.status',
+    entity_type: 'complaint',
+    entity_id: complaint.id,
+    before: { status: prevStatus },
+    after: { status: complaint.status },
+  })
   res.json(complaint)
 })
 
-app.get('/api/v1/admin/stats/registrations', requireRole('admin'), (_req, res) => {
+app.get('/api/v1/admin/taxonomy', requireRole('admin'), (_req, res) => {
+  const items = Array.from(taxonomyById.values()).sort((a, b) => a.created_at.localeCompare(b.created_at))
+  res.json(items)
+})
+
+app.post('/api/v1/admin/taxonomy', requireRole('admin'), (req: AuthedRequest, res) => {
+  const parsed = taxonomyCreateSchema.safeParse(req.body)
+  if (!parsed.success) {
+    sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+    return
+  }
+  const normalizedCode = parsed.data.code.toLowerCase()
+  const dup = Array.from(taxonomyById.values()).some(
+    (item) => item.kind === parsed.data.kind && item.code.toLowerCase() === normalizedCode,
+  )
+  if (dup) {
+    sendError(res, 409, 'TAXONOMY_EXISTS', 'A taxonomy item with this kind and code already exists')
+    return
+  }
+  const item: TaxonomyItem = {
+    id: crypto.randomUUID(),
+    kind: parsed.data.kind,
+    code: normalizedCode,
+    label_fa: parsed.data.label_fa,
+    label_en: parsed.data.label_en,
+    active: parsed.data.active,
+    created_at: new Date().toISOString(),
+  }
+  taxonomyById.set(item.id, item)
+  recordAuditEvent({
+    actor: req.currentUser!,
+    action: 'taxonomy.create',
+    entity_type: 'taxonomy',
+    entity_id: item.id,
+    before: null,
+    after: { kind: item.kind, code: item.code, label_fa: item.label_fa },
+  })
+  res.status(201).json(item)
+})
+
+app.patch('/api/v1/admin/taxonomy/:itemId', requireRole('admin'), (req: AuthedRequest, res) => {
+  const parsed = taxonomyUpdateSchema.safeParse(req.body)
+  if (!parsed.success) {
+    sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+    return
+  }
+  const item = taxonomyById.get(String(req.params.itemId))
+  if (!item) {
+    sendError(res, 404, 'NOT_FOUND', 'Taxonomy item not found')
+    return
+  }
+  const before = { label_fa: item.label_fa, label_en: item.label_en, active: item.active }
+  if (parsed.data.label_fa !== undefined) item.label_fa = parsed.data.label_fa
+  if (parsed.data.label_en !== undefined) item.label_en = parsed.data.label_en
+  if (parsed.data.active !== undefined) item.active = parsed.data.active
+  recordAuditEvent({
+    actor: req.currentUser!,
+    action: 'taxonomy.update',
+    entity_type: 'taxonomy',
+    entity_id: item.id,
+    before,
+    after: { label_fa: item.label_fa, label_en: item.label_en, active: item.active },
+  })
+  res.json(item)
+})
+
+app.delete('/api/v1/admin/taxonomy/:itemId', requireRole('admin'), (req: AuthedRequest, res) => {
+  const item = taxonomyById.get(String(req.params.itemId))
+  if (!item) {
+    sendError(res, 404, 'NOT_FOUND', 'Taxonomy item not found')
+    return
+  }
+  taxonomyById.delete(item.id)
+  recordAuditEvent({
+    actor: req.currentUser!,
+    action: 'taxonomy.delete',
+    entity_type: 'taxonomy',
+    entity_id: item.id,
+    before: { kind: item.kind, code: item.code, label_fa: item.label_fa },
+    after: null,
+  })
+  res.status(204).send()
+})
+
+app.get('/api/v1/admin/integrations/smtp', requireRole('admin'), (_req, res) => {
+  res.json(getMaskedSmtpConfig())
+})
+
+app.put('/api/v1/admin/integrations/smtp', requireRole('admin'), (req: AuthedRequest, res) => {
+  const parsed = smtpUpdateSchema.safeParse(req.body)
+  if (!parsed.success) {
+    sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+    return
+  }
+  const d = parsed.data
+  smtpSettings.host = d.host
+  smtpSettings.port = d.port
+  smtpSettings.username = d.username
+  if (d.password && d.password.trim() !== '') {
+    smtpSettings.password = d.password
+  }
+  smtpSettings.sender_name = d.sender_name
+  smtpSettings.sender_email = d.sender_email
+  smtpSettings.use_tls = d.use_tls
+  recordAuditEvent({
+    actor: req.currentUser!,
+    action: 'integrations.smtp_update',
+    entity_type: 'smtp_settings',
+    entity_id: 'global',
+    before: null,
+    after: {
+      host: smtpSettings.host,
+      port: smtpSettings.port,
+      sender_email: smtpSettings.sender_email,
+      use_tls: smtpSettings.use_tls,
+      password_updated: Boolean(d.password && d.password.trim() !== ''),
+    },
+  })
+  res.json(getMaskedSmtpConfig())
+})
+
+app.post('/api/v1/admin/integrations/smtp/test', requireRole('admin'), (req: AuthedRequest, res) => {
+  const parsed = smtpTestSchema.safeParse(req.body)
+  if (!parsed.success) {
+    sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+    return
+  }
+  const nowIso = new Date().toISOString()
+  smtpSettings.last_test_at = nowIso
+  smtpSettings.last_test_status = `ارسال آزمایشی به ${parsed.data.recipient_email} با موفقیت شبیه‌سازی شد.`
+  recordAuditEvent({
+    actor: req.currentUser!,
+    action: 'integrations.smtp_test',
+    entity_type: 'smtp_settings',
+    entity_id: 'global',
+    before: null,
+    after: { recipient_email: parsed.data.recipient_email, tested_at: nowIso },
+  })
+  res.json(getMaskedSmtpConfig())
+})
+
+app.get('/api/v1/admin/integrations/payment', requireRole('admin'), (_req, res) => {
+  res.json(getMaskedPaymentConfig())
+})
+
+app.put('/api/v1/admin/integrations/payment', requireRole('admin'), (req: AuthedRequest, res) => {
+  const parsed = paymentUpdateSchema.safeParse(req.body)
+  if (!parsed.success) {
+    sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+    return
+  }
+  const d = parsed.data
+  paymentSettings.provider = d.provider
+  paymentSettings.merchant_id = d.merchant_id
+  if (d.secret_key && d.secret_key.trim() !== '') {
+    paymentSettings.secret_key = d.secret_key
+  }
+  if (d.webhook_secret && d.webhook_secret.trim() !== '') {
+    paymentSettings.webhook_secret = d.webhook_secret
+  }
+  paymentSettings.currency = d.currency
+  paymentSettings.enabled_methods = [...d.enabled_methods]
+  paymentSettings.sandbox_mode = d.sandbox_mode
+  recordAuditEvent({
+    actor: req.currentUser!,
+    action: 'integrations.payment_update',
+    entity_type: 'payment_settings',
+    entity_id: 'global',
+    before: null,
+    after: {
+      provider: paymentSettings.provider,
+      sandbox_mode: paymentSettings.sandbox_mode,
+      enabled_methods: paymentSettings.enabled_methods,
+    },
+  })
+  res.json(getMaskedPaymentConfig())
+})
+
+app.get('/api/v1/admin/policies', requireRole('admin'), (_req, res) => {
+  res.json({ ...policyRetentionSettings })
+})
+
+app.put('/api/v1/admin/policies', requireRole('admin'), (req: AuthedRequest, res) => {
+  const parsed = policyRetentionUpdateSchema.safeParse(req.body)
+  if (!parsed.success) {
+    sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+    return
+  }
+  const before = { ...policyRetentionSettings }
+  Object.assign(policyRetentionSettings, parsed.data)
+  recordAuditEvent({
+    actor: req.currentUser!,
+    action: 'policies.update',
+    entity_type: 'policy_retention',
+    entity_id: 'global',
+    before,
+    after: { ...policyRetentionSettings },
+  })
+  res.json({ ...policyRetentionSettings })
+})
+
+app.get('/api/v1/admin/notification-templates', requireRole('admin'), (_req, res) => {
+  res.json(notificationTemplates.map((tpl) => ({ ...tpl })))
+})
+
+app.put(
+  '/api/v1/admin/notification-templates/:key',
+  requireRole('admin'),
+  (req: AuthedRequest, res) => {
+    const parsed = notificationTemplateUpdateSchema.safeParse(req.body)
+    if (!parsed.success) {
+      sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+      return
+    }
+    const tpl = notificationTemplates.find((item) => item.key === String(req.params.key))
+    if (!tpl) {
+      sendError(res, 404, 'NOT_FOUND', 'Notification template not found')
+      return
+    }
+    const before = { ...tpl }
+    tpl.channel_email = parsed.data.channel_email
+    tpl.channel_in_app = parsed.data.channel_in_app
+    tpl.subject_fa = parsed.data.subject_fa
+    tpl.body_fa = parsed.data.body_fa
+    recordAuditEvent({
+      actor: req.currentUser!,
+      action: 'notification_template.update',
+      entity_type: 'notification_template',
+      entity_id: tpl.key,
+      before,
+      after: { ...tpl },
+    })
+    res.json({ ...tpl })
+  },
+)
+
+app.get('/api/v1/admin/audit-logs', requireRole('admin'), (req, res) => {
+  const actor = typeof req.query.actor === 'string' ? req.query.actor.trim().toLowerCase() : ''
+  const action = typeof req.query.action === 'string' ? req.query.action.trim().toLowerCase() : ''
+  const entityType =
+    typeof req.query.entity_type === 'string' ? req.query.entity_type.trim().toLowerCase() : ''
+  const from = typeof req.query.from === 'string' ? req.query.from.trim() : ''
+  const to = typeof req.query.to === 'string' ? req.query.to.trim() : ''
+
+  const filtered = auditEvents.filter((ev) => {
+    if (actor && !ev.actor_email.toLowerCase().includes(actor)) return false
+    if (action && !ev.action.toLowerCase().includes(action)) return false
+    if (entityType && ev.entity_type.toLowerCase() !== entityType) return false
+    if (from && ev.created_at.slice(0, 10) < from) return false
+    if (to && ev.created_at.slice(0, 10) > to) return false
+    return true
+  })
+  res.json(filtered.slice(0, 200))
+})
+
+app.get('/api/v1/admin/stats/registrations', requireRole('admin'), (req, res) => {
+  const rawDays = Number(req.query.days)
+  const windowDays = rawDays === 30 || rawDays === 90 ? rawDays : REGISTRATION_WINDOW_DAYS
+
   const countsByDay = new Map<string, number>()
   for (const user of usersById.values()) {
     const dayKey = user.created_at.slice(0, 10)
@@ -2365,12 +3240,195 @@ app.get('/api/v1/admin/stats/registrations', requireRole('admin'), (_req, res) =
   const now = new Date()
   const todayUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()))
   const days: Array<{ date: string; count: number }> = []
-  for (let offset = REGISTRATION_WINDOW_DAYS - 1; offset >= 0; offset -= 1) {
+  for (let offset = windowDays - 1; offset >= 0; offset -= 1) {
     const day = new Date(todayUtc.getTime() - offset * 86_400_000)
     const key = day.toISOString().slice(0, 10)
     days.push({ date: key, count: countsByDay.get(key) ?? 0 })
   }
   res.json({ days })
+})
+
+app.get('/api/v1/admin/analytics/summary', requireRole('admin'), (_req, res) => {
+  const allUsers = Array.from(usersById.values())
+  const students = allUsers.filter((u) => u.role === 'student')
+  const instructors = allUsers.filter((u) => u.role === 'instructor')
+  const admins = allUsers.filter((u) => u.role === 'admin')
+
+  const allBookings = Array.from(bookingsById.values())
+  const bookingsBreakdown = {
+    total: allBookings.length,
+    confirmed: allBookings.filter((b) => b.status === 'confirmed' || b.status === 'rescheduled').length,
+    completed: allBookings.filter((b) => b.status === 'completed').length,
+    cancelled: allBookings.filter((b) => b.status.startsWith('cancelled_')).length,
+    disputed_attendance: allBookings.filter((b) => Boolean(b.attendance_dispute_reason)).length,
+  }
+
+  const attendanceBreakdown = {
+    present: allBookings.filter((b) => b.attendance === 'present').length,
+    late: allBookings.filter((b) => b.attendance === 'late').length,
+    absent: allBookings.filter((b) => b.attendance === 'absent').length,
+    excused: allBookings.filter((b) => b.attendance === 'excused').length,
+    pending: allBookings.filter((b) => b.attendance === 'pending').length,
+  }
+
+  let grossRevenue = 0
+  for (const b of allBookings) {
+    if (b.status === 'completed' && !b.is_trial) {
+      const inst = usersById.get(b.instructor_id)
+      grossRevenue += inst?.hourly_rate || platformSettings.default_hourly_rate
+    }
+  }
+  const commissionRevenue = Math.round((grossRevenue * platformSettings.commission_rate) / 100)
+  const netInstructorPayouts = Math.max(0, grossRevenue - commissionRevenue)
+
+  const allReviews = Array.from(reviewsById.values())
+  const publishedReviews = allReviews.filter((r) => r.moderation_status === 'published')
+  const avgPublishedRating =
+    publishedReviews.length > 0
+      ? Number(
+          (
+            publishedReviews.reduce((acc, r) => acc + r.rating, 0) / publishedReviews.length
+          ).toFixed(1),
+        )
+      : 0
+
+  const allComplaints = Array.from(complaintsById.values())
+  res.json({
+    users: {
+      total: allUsers.length,
+      students: students.length,
+      instructors: instructors.length,
+      admins: admins.length,
+      pending_instructors: instructors.filter((i) => !i.is_approved && i.is_active).length,
+      approved_instructors: instructors.filter((i) => i.is_approved && i.is_active).length,
+      suspended_users: allUsers.filter((u) => !u.is_active).length,
+    },
+    bookings: bookingsBreakdown,
+    attendance: attendanceBreakdown,
+    revenue: {
+      currency: platformSettings.currency,
+      commission_rate: platformSettings.commission_rate,
+      gross_revenue: grossRevenue,
+      commission_revenue: commissionRevenue,
+      net_instructor_payouts: netInstructorPayouts,
+    },
+    reviews: {
+      total: allReviews.length,
+      published: publishedReviews.length,
+      hidden: allReviews.filter((r) => r.moderation_status === 'hidden').length,
+      rejected: allReviews.filter((r) => r.moderation_status === 'rejected').length,
+      pending_moderation_requests: Array.from(reviewModerationById.values()).filter(
+        (m) => m.status === 'pending',
+      ).length,
+      average_rating: avgPublishedRating,
+    },
+    complaints: {
+      total: allComplaints.length,
+      open: allComplaints.filter((c) => c.status === 'open').length,
+      in_progress: allComplaints.filter((c) => c.status === 'in_progress').length,
+      resolved: allComplaints.filter((c) => c.status === 'resolved').length,
+    },
+  })
+})
+
+app.get('/api/v1/admin/health', requireRole('admin'), (_req, res) => {
+  const instructors = Array.from(usersById.values()).filter((u) => u.role === 'instructor')
+  res.json({
+    status: 'ok',
+    uptime_seconds: Math.round(process.uptime()),
+    maintenance_mode: platformSettings.maintenance_mode,
+    smtp_configured: Boolean(smtpSettings.password || smtpSettings.host),
+    smtp_last_test_status: smtpSettings.last_test_status,
+    payment_provider: paymentSettings.provider,
+    payment_sandbox_mode: paymentSettings.sandbox_mode,
+    pending_instructors: instructors.filter((u) => !u.is_approved && u.is_active).length,
+    open_complaints: Array.from(complaintsById.values()).filter((c) => c.status !== 'resolved').length,
+    pending_moderation: Array.from(reviewModerationById.values()).filter(
+      (m) => m.status === 'pending',
+    ).length,
+    unread_notifications_total: Array.from(notificationsById.values()).filter((n) => !n.is_read)
+      .length,
+  })
+})
+
+app.get('/api/v1/admin/export/:exportType', requireRole('admin'), (req: AuthedRequest, res) => {
+  const exportType = String(req.params.exportType)
+  const rows: string[] = []
+  let filename = 'admin-export.csv'
+
+  if (exportType === 'users') {
+    filename = 'admin-users-export.csv'
+    rows.push(
+      ['ID', 'FullName', 'Email', 'Role', 'Approved', 'Active', 'CreatedAt'].map(csvCell).join(','),
+    )
+    for (const u of usersById.values()) {
+      rows.push(
+        [u.id, u.full_name, u.email, u.role, u.is_approved, u.is_active, u.created_at]
+          .map(csvCell)
+          .join(','),
+      )
+    }
+  } else if (exportType === 'bookings') {
+    filename = 'admin-bookings-export.csv'
+    rows.push(
+      ['ID', 'Student', 'Instructor', 'StartAt', 'Status', 'Attendance', 'IsTrial']
+        .map(csvCell)
+        .join(','),
+    )
+    for (const b of bookingsById.values()) {
+      const eb = enrichBooking(b)
+      rows.push(
+        [b.id, eb.student_name, eb.instructor_name, b.start_at, b.status, b.attendance, b.is_trial]
+          .map(csvCell)
+          .join(','),
+      )
+    }
+  } else if (exportType === 'audit') {
+    filename = 'admin-audit-logs.csv'
+    rows.push(
+      ['ID', 'ActorEmail', 'Action', 'EntityType', 'EntityID', 'Reason', 'CreatedAt']
+        .map(csvCell)
+        .join(','),
+    )
+    for (const ev of auditEvents) {
+      rows.push(
+        [ev.id, ev.actor_email, ev.action, ev.entity_type, ev.entity_id, ev.reason, ev.created_at]
+          .map(csvCell)
+          .join(','),
+      )
+    }
+  } else if (exportType === 'revenue') {
+    filename = 'admin-revenue-export.csv'
+    rows.push(
+      ['BookingID', 'Instructor', 'Student', 'CompletedAt', 'GrossAmount', 'Commission', 'NetPayout']
+        .map(csvCell)
+        .join(','),
+    )
+    for (const b of bookingsById.values()) {
+      if (b.status !== 'completed') continue
+      const eb = enrichBooking(b)
+      const gross = b.is_trial ? 0 : eb.instructor_rate || platformSettings.default_hourly_rate
+      const comm = Math.round((gross * platformSettings.commission_rate) / 100)
+      rows.push(
+        [b.id, eb.instructor_name, eb.student_name, b.start_at, gross, comm, Math.max(0, gross - comm)]
+          .map(csvCell)
+          .join(','),
+      )
+    }
+  } else {
+    sendError(res, 404, 'NOT_FOUND', 'Unknown export type')
+    return
+  }
+
+  recordAuditEvent({
+    actor: req.currentUser!,
+    action: 'export.csv',
+    entity_type: exportType,
+    entity_id: filename,
+  })
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8')
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`)
+  res.send('\uFEFF' + rows.join('\n'))
 })
 
 app.get('/api/v1/admin/quality', requireRole('admin'), (_req, res) => {
@@ -2380,10 +3438,16 @@ app.get('/api/v1/admin/quality', requireRole('admin'), (_req, res) => {
   const completedCount = Array.from(bookingsById.values()).filter(
     (b) => b.status === 'completed',
   ).length
-  const allReviews = Array.from(reviewsById.values())
+  const publishedReviews = Array.from(reviewsById.values()).filter(
+    (r) => r.moderation_status === 'published',
+  )
   const averageRating =
-    allReviews.length > 0
-      ? Number((allReviews.reduce((acc, r) => acc + r.rating, 0) / allReviews.length).toFixed(1))
+    publishedReviews.length > 0
+      ? Number(
+          (
+            publishedReviews.reduce((acc, r) => acc + r.rating, 0) / publishedReviews.length
+          ).toFixed(1),
+        )
       : 0.0
   res.json({
     total_classes: completedCount,

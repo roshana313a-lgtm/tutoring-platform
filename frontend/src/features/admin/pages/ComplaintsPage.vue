@@ -1,18 +1,32 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { CheckCheck, LifeBuoy, LoaderCircle, MessageSquare } from 'lucide-vue-next'
+import {
+  CheckCheck,
+  LifeBuoy,
+  LoaderCircle,
+  Lock,
+  MessageSquare,
+  MessageSquareText,
+  Search,
+  X,
+} from 'lucide-vue-next'
 
 import {
   fetchComplaints,
+  updateComplaint,
   updateComplaintStatus,
   type AdminComplaint,
   type ComplaintStatus,
   type ComplaintTransition,
 } from '../../support/api/complaints'
-import { formatDate } from '../../../i18n/format'
+import { formatDate, formatNumber } from '../../../i18n/format'
+import { useToast } from '../../../shared/ui/useToast'
+
+const PAGE_SIZE = 10
 
 const { t, locale } = useI18n()
+const toast = useToast()
 
 const complaints = ref<AdminComplaint[]>([])
 const loading = ref(true)
@@ -21,12 +35,63 @@ const actionError = ref('')
 const successMessage = ref('')
 const busyId = ref<string | null>(null)
 
+const searchQuery = ref('')
+const statusFilter = ref<'all' | ComplaintStatus>('all')
+const currentPage = ref(1)
+
+const selectedComplaint = ref<AdminComplaint | null>(null)
+const savingDrawer = ref(false)
+const drawerForm = reactive<{
+  status: ComplaintStatus
+  assigned_to: string
+  admin_reply: string
+  internal_note: string
+}>({
+  status: 'open',
+  assigned_to: '',
+  admin_reply: '',
+  internal_note: '',
+})
+
+const filteredComplaints = computed(() => {
+  const q = searchQuery.value.trim().toLowerCase()
+  return complaints.value.filter((item) => {
+    if (statusFilter.value !== 'all' && item.status !== statusFilter.value) return false
+    if (!q) return true
+    return (
+      item.subject.toLowerCase().includes(q) ||
+      item.description.toLowerCase().includes(q) ||
+      item.user_name.toLowerCase().includes(q) ||
+      item.user_email.toLowerCase().includes(q)
+    )
+  })
+})
+
+const totalPages = computed(() => Math.max(1, Math.ceil(filteredComplaints.value.length / PAGE_SIZE)))
+
+const pagedComplaints = computed(() => {
+  const start = (currentPage.value - 1) * PAGE_SIZE
+  return filteredComplaints.value.slice(start, start + PAGE_SIZE)
+})
+
+watch([searchQuery, statusFilter], () => {
+  currentPage.value = 1
+})
+
 function statusLabel(status: ComplaintStatus): string {
   return t(`admin.complaints.status.${status}`)
 }
 
 function dateLabel(value: string): string {
   return formatDate(value, locale.value)
+}
+
+function openDrawer(item: AdminComplaint): void {
+  selectedComplaint.value = item
+  drawerForm.status = item.status
+  drawerForm.assigned_to = item.assigned_to ?? ''
+  drawerForm.admin_reply = item.admin_reply ?? ''
+  drawerForm.internal_note = item.internal_note ?? ''
 }
 
 async function load(): Promise<void> {
@@ -52,14 +117,45 @@ async function changeStatus(item: AdminComplaint, status: ComplaintTransition): 
     complaints.value = complaints.value.map((row) =>
       row.id === updated.id ? { ...row, status: updated.status } : row,
     )
-    successMessage.value = t(
+    const msg = t(
       status === 'resolved' ? 'admin.complaints.resolvedMessage' : 'admin.complaints.startedMessage',
       { subject: item.subject },
     )
+    successMessage.value = msg
+    toast.success(msg)
   } catch {
     actionError.value = t('errors.complaintStatus')
+    toast.error(t('errors.complaintStatus'))
   } finally {
     busyId.value = null
+  }
+}
+
+async function saveDrawer(): Promise<void> {
+  if (!selectedComplaint.value) return
+  savingDrawer.value = true
+  actionError.value = ''
+  successMessage.value = ''
+
+  try {
+    const updated = await updateComplaint(selectedComplaint.value.id, {
+      status: drawerForm.status,
+      assigned_to: drawerForm.assigned_to.trim() || null,
+      admin_reply: drawerForm.admin_reply,
+      internal_note: drawerForm.internal_note,
+    })
+    complaints.value = complaints.value.map((row) =>
+      row.id === updated.id ? updated : row,
+    )
+    const msg = t('admin.complaints.savedMessage', { subject: updated.subject })
+    selectedComplaint.value = null
+    successMessage.value = msg
+    toast.success(msg)
+  } catch {
+    actionError.value = t('errors.complaintStatus')
+    toast.error(t('errors.complaintStatus'))
+  } finally {
+    savingDrawer.value = false
   }
 }
 
@@ -87,6 +183,25 @@ onMounted(load)
       {{ actionError }}
     </p>
 
+    <div class="toolbar-row">
+      <label class="search-box">
+        <Search :size="15" aria-hidden="true" />
+        <input
+          v-model="searchQuery"
+          type="search"
+          :placeholder="t('admin.complaints.searchPlaceholder')"
+          data-test="complaints-search"
+        />
+      </label>
+
+      <select v-model="statusFilter" class="select-control" data-test="complaints-status-filter">
+        <option value="all">همه وضعیت‌ها</option>
+        <option value="open">{{ t('admin.complaints.status.open') }}</option>
+        <option value="in_progress">{{ t('admin.complaints.status.in_progress') }}</option>
+        <option value="resolved">{{ t('admin.complaints.status.resolved') }}</option>
+      </select>
+    </div>
+
     <div class="panel">
       <p v-if="loading" class="state" data-test="complaints-loading">
         <LoaderCircle :size="16" class="spin" />
@@ -97,7 +212,7 @@ onMounted(load)
         {{ loadError }}
       </p>
 
-      <p v-else-if="complaints.length === 0" class="state" data-test="complaints-empty">
+      <p v-else-if="filteredComplaints.length === 0" class="state" data-test="complaints-empty">
         <LifeBuoy :size="18" />
         {{ t('admin.complaints.empty') }}
       </p>
@@ -114,10 +229,11 @@ onMounted(load)
             </tr>
           </thead>
           <tbody>
-            <tr v-for="item in complaints" :key="item.id" data-test="complaint-row">
+            <tr v-for="item in pagedComplaints" :key="item.id" data-test="complaint-row">
               <td class="subject">
                 <strong data-test="complaint-subject">{{ item.subject }}</strong>
                 <span class="description">{{ item.description }}</span>
+                <span v-if="item.admin_reply" class="reply-badge">پاسخ رسمی ثبت شده</span>
               </td>
               <td>
                 <span class="user" data-test="complaint-user">
@@ -137,6 +253,15 @@ onMounted(load)
               <td class="date" data-test="complaint-date">{{ dateLabel(item.created_at) }}</td>
               <td>
                 <span class="row-actions">
+                  <button
+                    type="button"
+                    class="action"
+                    data-test="complaint-drawer-btn"
+                    @click="openDrawer(item)"
+                  >
+                    <MessageSquareText :size="14" />
+                    {{ t('admin.complaints.openDrawer') }}
+                  </button>
                   <button
                     v-if="item.status === 'open'"
                     type="button"
@@ -166,7 +291,100 @@ onMounted(load)
             </tr>
           </tbody>
         </table>
+
+        <div v-if="totalPages > 1" class="pager" data-test="complaints-pager">
+          <button type="button" class="action" :disabled="currentPage <= 1" @click="currentPage -= 1">
+            صفحه قبل
+          </button>
+          <span class="pager-info tabular">
+            صفحه {{ formatNumber(currentPage, locale) }} از {{ formatNumber(totalPages, locale) }}
+          </span>
+          <button type="button" class="action" :disabled="currentPage >= totalPages" @click="currentPage += 1">
+            صفحه بعد
+          </button>
+        </div>
       </div>
+    </div>
+
+    <div
+      v-if="selectedComplaint"
+      class="drawer-backdrop"
+      role="dialog"
+      aria-modal="true"
+      data-test="complaint-drawer"
+      @click.self="selectedComplaint = null"
+    >
+      <form class="drawer-panel" @submit.prevent="saveDrawer">
+        <header class="drawer-head">
+          <div>
+            <p class="eyebrow">{{ t('admin.complaints.drawerTitle') }}</p>
+            <h3>{{ selectedComplaint.subject }}</h3>
+            <p class="user-email">{{ selectedComplaint.user_name }} — {{ selectedComplaint.user_email }}</p>
+          </div>
+          <button type="button" class="close-btn" @click="selectedComplaint = null">
+            <X :size="16" />
+          </button>
+        </header>
+
+        <div class="ticket-message">
+          <strong>متن گزارش کاربر:</strong>
+          <p>{{ selectedComplaint.description }}</p>
+        </div>
+
+        <label class="field">
+          <span>{{ t('admin.complaints.columns.status') }}</span>
+          <select v-model="drawerForm.status" data-test="drawer-status-select">
+            <option value="open">{{ t('admin.complaints.status.open') }}</option>
+            <option value="in_progress">{{ t('admin.complaints.status.in_progress') }}</option>
+            <option value="resolved">{{ t('admin.complaints.status.resolved') }}</option>
+          </select>
+        </label>
+
+        <label class="field">
+          <span>{{ t('admin.complaints.assignedTo') }}</span>
+          <input
+            v-model="drawerForm.assigned_to"
+            type="text"
+            :placeholder="t('admin.complaints.assignedToPlaceholder')"
+            data-test="drawer-assigned-to"
+          />
+        </label>
+
+        <label class="field">
+          <span>{{ t('admin.complaints.officialReply') }}</span>
+          <textarea
+            v-model="drawerForm.admin_reply"
+            rows="4"
+            :placeholder="t('admin.complaints.officialReplyPlaceholder')"
+            data-test="drawer-admin-reply"
+          />
+        </label>
+
+        <label class="field internal-box">
+          <span class="internal-label">
+            <Lock :size="13" />
+            {{ t('admin.complaints.internalNote') }}
+          </span>
+          <textarea
+            v-model="drawerForm.internal_note"
+            rows="3"
+            :placeholder="t('admin.complaints.internalNotePlaceholder')"
+            data-test="drawer-internal-note"
+          />
+        </label>
+
+        <div class="drawer-actions">
+          <button type="button" class="action" @click="selectedComplaint = null">بستن</button>
+          <button
+            type="submit"
+            class="action action-resolve"
+            :disabled="savingDrawer"
+            data-test="drawer-save"
+          >
+            {{ savingDrawer ? 'در حال ذخیره…' : 'ذخیره پاسخ و وضعیت' }}
+          </button>
+        </div>
+      </form>
     </div>
   </section>
 </template>
@@ -238,6 +456,46 @@ onMounted(load)
   border: 1px solid var(--error);
   background: rgba(185, 28, 28, 0.08);
   color: var(--error);
+}
+
+.toolbar-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.search-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 240px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card-bg);
+  color: var(--text-muted);
+}
+
+.search-box input {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--font-size-sm);
+  outline: none;
+}
+
+.select-control {
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card-bg);
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--font-size-xs);
 }
 
 .panel {
@@ -325,6 +583,16 @@ onMounted(load)
   -webkit-line-clamp: 2;
 }
 
+.reply-badge {
+  align-self: flex-start;
+  padding: 2px 8px;
+  border-radius: var(--radius);
+  background: var(--primary-light);
+  color: var(--primary);
+  font-size: 11px;
+  font-weight: 700;
+}
+
 .user {
   display: flex;
   flex-direction: column;
@@ -384,14 +652,11 @@ onMounted(load)
   border-radius: var(--radius);
   border: 1px solid var(--border);
   background: transparent;
+  color: var(--text);
   font-family: inherit;
   font-size: var(--font-size-xs);
   font-weight: 700;
   cursor: pointer;
-  transition:
-    background 0.2s ease,
-    color 0.2s ease,
-    border-color 0.2s ease;
 }
 
 .action-start {
@@ -423,5 +688,122 @@ onMounted(load)
   color: var(--success);
   font-size: var(--font-size-xs);
   font-weight: 700;
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  padding-top: 14px;
+}
+
+.pager-info {
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  justify-content: flex-end;
+  background: rgba(15, 23, 42, 0.45);
+}
+
+.drawer-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(480px, 100vw);
+  height: 100%;
+  overflow-y: auto;
+  padding: 24px;
+  background: var(--card-bg);
+}
+
+.drawer-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.drawer-head h3 {
+  margin: 0;
+  color: var(--primary);
+}
+
+.close-btn {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.ticket-message {
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  font-size: var(--font-size-xs);
+  line-height: 1.8;
+}
+
+.ticket-message p {
+  margin: 6px 0 0;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+}
+
+.field input,
+.field select,
+.field textarea {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--font-size-sm);
+}
+
+.internal-box {
+  padding: 12px;
+  border: 1px dashed rgba(180, 83, 9, 0.4);
+  border-radius: var(--radius);
+  background: rgba(254, 243, 199, 0.35);
+}
+
+.internal-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #92400e;
+}
+
+.drawer-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 8px;
 }
 </style>

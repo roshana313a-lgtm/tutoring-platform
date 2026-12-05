@@ -155,6 +155,10 @@ onMounted(() => {
             </span>
           </div>
           <p class="ticket-desc">{{ ticket.description }}</p>
+          <div v-if="ticket.admin_reply" class="admin-reply-box" data-test="ticket-admin-reply">
+            <strong>{{ t('support.page.adminReplyLabel') }}</strong>
+            <p>{{ ticket.admin_reply }}</p>
+          </div>
           <span class="ticket-date">{{ formatDate(ticket.created_at, locale) }}</span>
         </li>
       </ul>
@@ -408,5 +412,25 @@ onMounted(() => {
 .ticket-date {
   color: var(--text-muted);
   font-size: 11px;
+}
+
+.admin-reply-box {
+  padding: 10px 12px;
+  border-inline-start: 3px solid var(--primary);
+  border-radius: var(--radius);
+  background: var(--primary-light);
+  font-size: var(--font-size-xs);
+  line-height: 1.7;
+}
+
+.admin-reply-box strong {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--primary);
+}
+
+.admin-reply-box p {
+  margin: 0;
+  color: var(--text);
 }
 </style>

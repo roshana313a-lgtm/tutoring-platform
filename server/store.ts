@@ -7,12 +7,15 @@ export type BookingStatus =
   | 'confirmed'
   | 'cancelled_by_student'
   | 'cancelled_by_instructor'
+  | 'cancelled_by_admin'
   | 'rescheduled'
   | 'completed'
   | 'no_show_student'
   | 'no_show_instructor'
 export type SessionStatus = 'scheduled' | 'ready' | 'in_progress' | 'completed' | 'cancelled'
 export type AttendanceStatus = 'pending' | 'present' | 'late' | 'absent' | 'excused'
+export type ReviewModerationStatus = 'published' | 'hidden' | 'rejected'
+export type TaxonomyKind = 'language' | 'level' | 'subject'
 export type HomeworkStatus =
   | 'draft'
   | 'published'
@@ -68,6 +71,8 @@ export interface ReviewModerationRequest {
   instructor_id: string
   reason: string
   status: 'pending' | 'resolved'
+  admin_note?: string
+  resolved_at?: string | null
   created_at: string
 }
 
@@ -130,6 +135,10 @@ export interface ComplaintRecord {
   subject: string
   description: string
   status: ComplaintStatus
+  admin_reply: string
+  internal_note: string
+  assigned_to: string | null
+  responded_at: string | null
   created_at: string
 }
 
@@ -157,7 +166,87 @@ export interface ReviewRecord {
   student_name: string
   rating: number
   comment: string
+  moderation_status: ReviewModerationStatus
+  moderation_reason: string | null
+  moderated_at: string | null
   created_at: string
+}
+
+export interface AuditEventRecord {
+  id: string
+  actor_id: string
+  actor_email: string
+  actor_role: UserRole
+  action: string
+  entity_type: string
+  entity_id: string
+  before: Record<string, unknown> | null
+  after: Record<string, unknown> | null
+  reason: string
+  created_at: string
+}
+
+export interface BookingHistoryEntry {
+  id: string
+  booking_id: string
+  action: string
+  previous_value: string
+  new_value: string
+  actor_id: string
+  actor_email: string
+  reason: string
+  created_at: string
+}
+
+export interface TaxonomyItem {
+  id: string
+  kind: TaxonomyKind
+  code: string
+  label_fa: string
+  label_en: string
+  active: boolean
+  created_at: string
+}
+
+export interface SmtpSettingsInternal {
+  host: string
+  port: number
+  username: string
+  password: string
+  sender_name: string
+  sender_email: string
+  use_tls: boolean
+  last_test_at: string | null
+  last_test_status: string | null
+}
+
+export interface PaymentSettingsInternal {
+  provider: 'zarinpal' | 'idpay' | 'stripe' | 'manual'
+  merchant_id: string
+  secret_key: string
+  webhook_secret: string
+  currency: string
+  enabled_methods: string[]
+  sandbox_mode: boolean
+}
+
+export interface PolicyRetentionSettings {
+  late_submission_policy: 'allow_marked_late' | 'block_after_deadline'
+  refund_policy: 'full_within_window' | 'credit_only' | 'manual_review'
+  booking_horizon_days: number
+  retention_accounts_days: number
+  retention_audit_days: number
+  retention_recordings_days: number
+}
+
+export interface NotificationTemplate {
+  key: string
+  title_fa: string
+  title_en: string
+  channel_email: boolean
+  channel_in_app: boolean
+  subject_fa: string
+  body_fa: string
 }
 
 export interface BookingRecord {
@@ -300,6 +389,9 @@ export const homeworkTemplatesById = new Map<string, HomeworkTemplate>()
 export const messagesById = new Map<string, ClassMessage>()
 export const reviewModerationById = new Map<string, ReviewModerationRequest>()
 export const instructorStudentNotes = new Map<string, string>()
+export const auditEvents: AuditEventRecord[] = []
+export const bookingHistoryById = new Map<string, BookingHistoryEntry[]>()
+export const taxonomyById = new Map<string, TaxonomyItem>()
 
 export const platformSettings: PlatformSettings = {
   institute_name: 'مؤسسه آموزش آنلاین',
@@ -311,6 +403,157 @@ export const platformSettings: PlatformSettings = {
   commission_rate: 10,
   enable_email_notifications: true,
   maintenance_mode: false,
+}
+
+export const smtpSettings: SmtpSettingsInternal = {
+  host: 'smtp.institute.local',
+  port: 587,
+  username: 'noreply@institute.com',
+  password: '',
+  sender_name: 'مؤسسه آموزش آنلاین',
+  sender_email: 'noreply@institute.com',
+  use_tls: true,
+  last_test_at: null,
+  last_test_status: null,
+}
+
+export const paymentSettings: PaymentSettingsInternal = {
+  provider: 'zarinpal',
+  merchant_id: '00000000-0000-0000-0000-000000000000',
+  secret_key: '',
+  webhook_secret: '',
+  currency: 'تومان',
+  enabled_methods: ['online_gateway', 'wallet_credit'],
+  sandbox_mode: true,
+}
+
+export const policyRetentionSettings: PolicyRetentionSettings = {
+  late_submission_policy: 'allow_marked_late',
+  refund_policy: 'full_within_window',
+  booking_horizon_days: 30,
+  retention_accounts_days: 730,
+  retention_audit_days: 1095,
+  retention_recordings_days: 180,
+}
+
+export const notificationTemplates: NotificationTemplate[] = [
+  {
+    key: 'booking_confirmed',
+    title_fa: 'تأیید رزرو جلسه',
+    title_en: 'Booking confirmed',
+    channel_email: true,
+    channel_in_app: true,
+    subject_fa: 'جلسه آموزشی شما با {{instructor}} تأیید شد',
+    body_fa: 'زمان جلسه: {{date}} — ورود از بخش کلاس‌های من در دسترس است.',
+  },
+  {
+    key: 'instructor_approval',
+    title_fa: 'تغییر وضعیت تأیید مدرس',
+    title_en: 'Instructor verification decision',
+    channel_email: true,
+    channel_in_app: true,
+    subject_fa: 'نتیجه بررسی پروفایل مدرس در {{institute}}',
+    body_fa: 'وضعیت بررسی مدارک شما به‌روزرسانی شد: {{status}}',
+  },
+  {
+    key: 'homework_graded',
+    title_fa: 'ثبت نمره تکلیف',
+    title_en: 'Homework graded',
+    channel_email: true,
+    channel_in_app: true,
+    subject_fa: 'نمره تکلیف «{{title}}» منتشر شد',
+    body_fa: 'برای مشاهده نمره و بازخورد مدرس به بخش تکالیف من مراجعه کنید.',
+  },
+  {
+    key: 'complaint_reply',
+    title_fa: 'پاسخ مدیر به تیکت پشتیبانی',
+    title_en: 'Admin reply to support ticket',
+    channel_email: true,
+    channel_in_app: true,
+    subject_fa: 'پاسخ جدید برای تیکت «{{subject}}»',
+    body_fa: 'مدیر مؤسسه به تیکت شما پاسخ داد. برای جزئیات به بخش پشتیبانی مراجعه کنید.',
+  },
+]
+
+export function getMaskedSmtpConfig() {
+  return {
+    host: smtpSettings.host,
+    port: smtpSettings.port,
+    username: smtpSettings.username,
+    has_password: Boolean(smtpSettings.password),
+    password_masked: smtpSettings.password ? '••••••••' : '',
+    sender_name: smtpSettings.sender_name,
+    sender_email: smtpSettings.sender_email,
+    use_tls: smtpSettings.use_tls,
+    last_test_at: smtpSettings.last_test_at,
+    last_test_status: smtpSettings.last_test_status,
+  }
+}
+
+export function getMaskedPaymentConfig() {
+  const maskTail = (val: string) => (val ? `••••${val.slice(-4)}` : '')
+  return {
+    provider: paymentSettings.provider,
+    merchant_id: paymentSettings.merchant_id,
+    has_secret_key: Boolean(paymentSettings.secret_key),
+    secret_key_masked: maskTail(paymentSettings.secret_key),
+    has_webhook_secret: Boolean(paymentSettings.webhook_secret),
+    webhook_secret_masked: paymentSettings.webhook_secret ? '••••••••' : '',
+    currency: paymentSettings.currency,
+    enabled_methods: [...paymentSettings.enabled_methods],
+    sandbox_mode: paymentSettings.sandbox_mode,
+  }
+}
+
+export function recordAuditEvent(params: {
+  actor: UserRecord
+  action: string
+  entity_type: string
+  entity_id: string
+  before?: Record<string, unknown> | null
+  after?: Record<string, unknown> | null
+  reason?: string
+}): AuditEventRecord {
+  const entry: AuditEventRecord = {
+    id: crypto.randomUUID(),
+    actor_id: params.actor.id,
+    actor_email: params.actor.email,
+    actor_role: params.actor.role,
+    action: params.action,
+    entity_type: params.entity_type,
+    entity_id: params.entity_id,
+    before: params.before ?? null,
+    after: params.after ?? null,
+    reason: params.reason ?? '',
+    created_at: new Date().toISOString(),
+  }
+  auditEvents.unshift(entry)
+  return entry
+}
+
+export function recordBookingHistory(params: {
+  booking_id: string
+  action: string
+  previous_value: string
+  new_value: string
+  actor: UserRecord
+  reason?: string
+}): BookingHistoryEntry {
+  const entry: BookingHistoryEntry = {
+    id: crypto.randomUUID(),
+    booking_id: params.booking_id,
+    action: params.action,
+    previous_value: params.previous_value,
+    new_value: params.new_value,
+    actor_id: params.actor.id,
+    actor_email: params.actor.email,
+    reason: params.reason ?? '',
+    created_at: new Date().toISOString(),
+  }
+  const existing = bookingHistoryById.get(params.booking_id) ?? []
+  existing.unshift(entry)
+  bookingHistoryById.set(params.booking_id, existing)
+  return entry
 }
 
 export function createUser(params: {
@@ -435,7 +678,9 @@ export function getInstructorRatingStats(instructorId: string): {
   average_rating: number | null
   review_count: number
 } {
-  const reviews = Array.from(reviewsById.values()).filter((r) => r.instructor_id === instructorId)
+  const reviews = Array.from(reviewsById.values()).filter(
+    (r) => r.instructor_id === instructorId && r.moderation_status === 'published',
+  )
   if (reviews.length === 0) {
     return { average_rating: null, review_count: 0 }
   }
@@ -740,6 +985,66 @@ export function seedInitialPlatformData(): void {
     seedWeeklySlotsForInstructor(mina.id, [8, 13, 16, 18])
     seedWeeklySlotsForInstructor(navid.id, [11, 14, 17, 19])
 
+    // Seed taxonomy items (FR-A-04) if empty
+    if (taxonomyById.size === 0) {
+      const seedTaxonomy: Array<{ kind: TaxonomyKind; code: string; label_fa: string; label_en: string }> = [
+        { kind: 'language', code: 'english', label_fa: 'انگلیسی', label_en: 'English' },
+        { kind: 'language', code: 'german', label_fa: 'آلمانی', label_en: 'German' },
+        { kind: 'language', code: 'french', label_fa: 'فرانسوی', label_en: 'French' },
+        { kind: 'language', code: 'arabic', label_fa: 'عربی', label_en: 'Arabic' },
+        { kind: 'language', code: 'turkish', label_fa: 'ترکی استانبولی', label_en: 'Turkish' },
+        { kind: 'language', code: 'spanish', label_fa: 'اسپانیایی', label_en: 'Spanish' },
+        { kind: 'language', code: 'italian', label_fa: 'ایتالیایی', label_en: 'Italian' },
+        { kind: 'level', code: 'A1', label_fa: 'مبتدی (A1)', label_en: 'Beginner (A1)' },
+        { kind: 'level', code: 'A2', label_fa: 'پایه (A2)', label_en: 'Elementary (A2)' },
+        { kind: 'level', code: 'B1', label_fa: 'متوسط (B1)', label_en: 'Intermediate (B1)' },
+        { kind: 'level', code: 'B2', label_fa: 'فوق‌متوسط (B2)', label_en: 'Upper-Intermediate (B2)' },
+        { kind: 'level', code: 'C1', label_fa: 'پیشرفته (C1)', label_en: 'Advanced (C1)' },
+        { kind: 'subject', code: 'ielts', label_fa: 'آمادگی آزمون آیلتس', label_en: 'IELTS Preparation' },
+        { kind: 'subject', code: 'conversation', label_fa: 'مکالمه کاربردی', label_en: 'Conversational Fluency' },
+        { kind: 'subject', code: 'business', label_fa: 'زبان کسب‌وکار', label_en: 'Business Communication' },
+        { kind: 'subject', code: 'goethe', label_fa: 'آزمون گوته و مهاجرت', label_en: 'Goethe Exam Prep' },
+      ]
+      for (const item of seedTaxonomy) {
+        const id = crypto.randomUUID()
+        taxonomyById.set(id, {
+          id,
+          ...item,
+          active: true,
+          created_at: new Date().toISOString(),
+        })
+      }
+    }
+
+    // Seed 1 pending instructor application for immediate Admin verification queue experience
+    if (!usersByEmail.has('nima@institute.com')) {
+      createUser({
+        email: 'nima@institute.com',
+        password: 'Password123!',
+        role: 'instructor',
+        full_name: 'نیما توسلی',
+        phone_number: '09123334455',
+        education_level: 'کارشناسی ارشد',
+        years_of_experience: 6,
+        hourly_rate: 380000,
+        teaching_languages: ['انگلیسی', 'ایتالیایی'],
+        short_summary: 'مدرس دوره‌های آیلتس جنرال و مکالمه تجاری با سابقه تدریس آنلاین',
+        bio: 'دارای مدرک TESOL و بیش از ۶ سال تجربه آموزش بزرگسالان در سطوح متوسط تا پیشرفته.',
+        resume_file_name: 'nima-tavasoli-tesol-cv.pdf',
+        certifications: ['TESOL', 'IELTS 8.0'],
+        teaching_history: [
+          {
+            id: 'hist-nima-1',
+            title: 'مدرس دوره‌های مکالمه تجاری',
+            institution: 'آکادمی سخن',
+            period: '۱۳۹۹ تاکنون',
+            description: 'برگزاری دوره‌های فشرده مصاحبه شغلی به زبان انگلیسی.',
+          },
+        ],
+        is_approved: false,
+      })
+    }
+
     // Seed demo student account for instant testing
     const demoStudent = createUser({
       email: 'student@institute.com',
@@ -761,6 +1066,9 @@ export function seedInitialPlatformData(): void {
       student_name: 'نیلوفر مرادی',
       rating: 5,
       comment: 'جلسه بسیار منظم بود و بازخورد دقیق روی گرامر و تلفظ در لحظه ارائه شد.',
+      moderation_status: 'published',
+      moderation_reason: null,
+      moderated_at: null,
       created_at: isoHoursFromNow(-40),
     })
     reviewsById.set('seed-rev-2', {
@@ -771,6 +1079,9 @@ export function seedInitialPlatformData(): void {
       student_name: 'مهرداد کاظمی',
       rating: 5,
       comment: 'تسلط علمی فوق‌العاده و منابع تمرینی بسیار کاربردی.',
+      moderation_status: 'published',
+      moderation_reason: null,
+      moderated_at: null,
       created_at: isoHoursFromNow(-90),
     })
     reviewsById.set('seed-rev-3', {
@@ -781,7 +1092,25 @@ export function seedInitialPlatformData(): void {
       student_name: 'پریسا یوسفی',
       rating: 4,
       comment: 'توضیح گرامر آلمانی خیلی شفاف و قابل فهم بود.',
+      moderation_status: 'published',
+      moderation_reason: null,
+      moderated_at: null,
       created_at: isoHoursFromNow(-120),
+    })
+
+    // Seed 1 sample complaint so Admin queue is immediately testable
+    const cmpId = crypto.randomUUID()
+    complaintsById.set(cmpId, {
+      id: cmpId,
+      user_id: demoStudent.id,
+      subject: 'درخواست بررسی کیفیت صدای جلسه آزمایشی',
+      description: 'در ۱۰ دقیقه ابتدایی جلسه آزمایشی، تأخیر صدا وجود داشت و درخواست بررسی پایداری اتاق دارم.',
+      status: 'open',
+      admin_reply: '',
+      internal_note: '',
+      assigned_to: null,
+      responded_at: null,
+      created_at: isoHoursFromNow(-10),
     })
 
     // Add 1 TODAY slot + booking for demo student & sara so instructor dashboard has a live today class

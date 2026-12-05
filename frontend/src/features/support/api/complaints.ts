@@ -9,12 +9,23 @@ export interface Complaint {
   subject: string
   description: string
   status: ComplaintStatus
+  admin_reply?: string
+  responded_at?: string | null
   created_at: string
 }
 
 export interface AdminComplaint extends Complaint {
   user_name: string
   user_email: string
+  internal_note?: string
+  assigned_to?: string | null
+}
+
+export interface AdminComplaintUpdatePayload {
+  status?: ComplaintStatus
+  admin_reply?: string
+  internal_note?: string
+  assigned_to?: string | null
 }
 
 export interface ComplaintPayload {
@@ -42,4 +53,11 @@ export function updateComplaintStatus(
   status: ComplaintTransition,
 ): Promise<Complaint> {
   return http.patch<Complaint>(`/api/v1/admin/complaints/${complaintId}/status`, { status })
+}
+
+export function updateComplaint(
+  complaintId: string,
+  payload: AdminComplaintUpdatePayload,
+): Promise<AdminComplaint> {
+  return http.patch<AdminComplaint>(`/api/v1/admin/complaints/${complaintId}`, payload)
 }

@@ -66,22 +66,24 @@
   --primary: #1f6f5c;
   --primary-hover: #2f8f76;
   --primary-light: #e6f2ee;
-  --bg: #f7f5ef;
+  --bg: #f8fafc;
+  --bg-muted: #f1f5f9;
   --card-bg: #ffffff;
-  --text: #1a1a1a;
-  --text-muted: #6b7280;
-  --border: #e5e7eb;
-  --error: #b91c1c;
+  --text: #0f172a;
+  --text-muted: #64748b;
+  --border: #e2e8f0;
+  --error: #dc2626;
   --success: #16a34a;
   --radius: 12px;
-  --radius-lg: 20px;
-  --shadow: 0 4px 16px rgba(31, 111, 92, 0.08);
+  --radius-lg: 16px;
+  --shadow: 0 10px 30px -5px rgba(0, 0, 0, 0.05);
+  --shadow-hover: 0 18px 36px -10px rgba(15, 23, 42, 0.1);
   --font: 'Estedad', 'Segoe UI', Tahoma, system-ui, sans-serif;
 
   /* Type scale */
   --font-size-body: 0.875rem; /* 14px — main body text */
   --font-size-sm: 0.8125rem; /* 13px — table text, card subtitles, sidebar links */
-  --font-size-title: 1.125rem; /* 18px — page titles, card main numbers */
+  --font-size-title: 1.25rem; /* 20px — page titles */
   --font-size-xs: 0.75rem; /* 12px — top-bar user name, small labels */
 }
 

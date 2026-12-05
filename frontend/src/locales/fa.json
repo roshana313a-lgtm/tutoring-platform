@@ -223,6 +223,23 @@
         "connected": "متصل",
         "healthy": "سالم",
         "degraded": "مختل"
+      },
+      "heroHealth": {
+        "uptime": "آپتایم سامانه",
+        "activeUsers": "کاربران فعال",
+        "revenue": "درآمد کل پلتفرم",
+        "uptimeValue": "{percent}٪ پایدار"
+      },
+      "recentStatus": {
+        "label": "وضعیت",
+        "active": "فعال",
+        "suspended": "مسدود"
+      },
+      "trends": {
+        "users": "کل حساب‌های ثبت‌شده",
+        "pending": "نیازمند بررسی مدیر",
+        "classes": "جلسات در جریان",
+        "complaints": "تیکت‌های باز"
       }
     },
     "student": {
@@ -418,7 +435,15 @@
       "maintenanceWarning": "حالت تعمیرات فعال است: کاربران با پیام «سامانه موقتاً در حال به‌روزرسانی است» روبه‌رو می‌شوند.",
       "securityNote": "تغییر ایمیل و نقش حساب مدیر از صفحه «پروفایل من» انجام می‌شود و در این صفحه امکان‌پذیر نیست.",
       "saved": "تنظیمات با موفقیت ذخیره شد.",
-      "submit": "ذخیره تغییرات"
+      "submit": "ذخیره تغییرات",
+      "workspaces": {
+        "base": "سیاست‌های پایه",
+        "taxonomy": "تاکسونومی و زبان‌ها",
+        "integrations": "SMTP و درگاه پرداخت",
+        "templates": "قالب‌های اعلان",
+        "policies": "نگهداری و قوانین",
+        "audit": "گزارش ممیزی (Audit)"
+      }
     },
     "complaints": {
       "eyebrow": "پشتیبانی",
@@ -428,6 +453,16 @@
       "empty": "هنوز شکایتی ثبت نشده است.",
       "startedMessage": "شکایت «{subject}» در حال بررسی قرار گرفت.",
       "resolvedMessage": "شکایت «{subject}» حل شد.",
+      "savedMessage": "جزئیات و پاسخ تیکت «{subject}» ذخیره شد.",
+      "searchPlaceholder": "جستجو در موضوع، متن یا کاربر…",
+      "openDrawer": "بررسی و پاسخ",
+      "drawerTitle": "پرونده تیکت پشتیبانی",
+      "officialReply": "پاسخ رسمی به کاربر (قابل مشاهده برای فرستنده)",
+      "officialReplyPlaceholder": "پاسخ خود را برای کاربر بنویسید…",
+      "internalNote": "یادداشت محرمانه داخلی تیم مدیریت (هرگز به کاربر نمایش داده نمی‌شود)",
+      "internalNotePlaceholder": "یادداشت پیگیری داخلی یا نتیجه بررسی تیم…",
+      "assignedTo": "مسئول پیگیری",
+      "assignedToPlaceholder": "مثلاً: واحد پشتیبانی آموزشی",
       "columns": {
         "subject": "موضوع",
         "user": "کاربر",
@@ -502,6 +537,7 @@
       "historyTitle": "تیکت‌های من",
       "historySubtitle": "پیگیری وضعیت شکایت‌ها و درخواست‌های ثبت‌شده شما",
       "historyEmpty": "هنوز تیکتی ثبت نکرده‌اید.",
+      "adminReplyLabel": "پاسخ مدیر مؤسسه:",
       "statusOpen": "باز",
       "statusInProgress": "در حال بررسی",
       "statusResolved": "حل شد"
@@ -542,7 +578,21 @@
       "homeworkQuickEmpty": "همه تکالیف خود را تحویل داده‌اید.",
       "viewHomework": "مدیریت تکالیف",
       "weakAreasAlert": "{count} نقطه ضعف فعال برای تمرین دارید",
-      "viewProgress": "مشاهده مسیر پیشرفت"
+      "viewProgress": "مشاهده مسیر پیشرفت",
+      "levelUpTitle": "مسیر پیشرفت دوره (Level Up)",
+      "levelBadge": "سطح {level}",
+      "levelProgressHint": "{percent}٪ پیشرفت کل بر اساس جلسات و تمرین‌ها",
+      "studyChartTitle": "ساعات مطالعه این هفته",
+      "studyChartSubtitle": "روند مطالعه و فعالیت کلاسی در ۷ روز گذشته",
+      "studyHoursUnit": "ساعت",
+      "weeklyTotalHours": "مجموع هفته: {hours} ساعت",
+      "countdownLabel": "شمارش معکوس تا شروع جلسه",
+      "countdownNow": "هم‌اکنون آماده ورود",
+      "countdownDays": "{days} روز و {time}",
+      "joinClassBtn": "ورود به کلاس",
+      "trendActive": "برنامه فعال",
+      "trendPending": "نیازمند پیگیری",
+      "trendScore": "میانگین کل"
     },
     "discovery": {
       "allLanguages": "همه زبان‌ها",
@@ -774,7 +824,27 @@
       "quickLinksTitle": "عملیات سریع تدریس",
       "trialTag": "جلسه آزمایشی",
       "startClass": "ورود به کلاس",
-      "allReviewsLink": "همه نظرات و گزارش مالی"
+      "allReviewsLink": "همه نظرات و گزارش مالی",
+      "heroTotalStudents": "کل زبان‌آموزان",
+      "heroRating": "امتیاز مدرس",
+      "heroHoursTaught": "ساعات تدریس",
+      "hoursUnit": "ساعت",
+      "monthlyEarningsCard": "درآمد این ماه",
+      "monthlyEarningsHint": "درآمد خالص ماه جاری پس از کسر کمیسیون",
+      "classesChartTitle": "کلاس‌های تدریس‌شده در ۷ روز گذشته",
+      "classesChartSubtitle": "تعداد کلاس‌های روزانه هفته اخیر",
+      "classesChartDataset": "تعداد کلاس",
+      "pendingActionsTitle": "مرکز اقدامات در انتظار",
+      "pendingActionsSubtitle": "کارهای اولویت‌دار برای مدیریت سریع کلاس و تکالیف",
+      "actionGrade": "{count} تکلیف ارسال‌شده در انتظار تصحیح",
+      "actionGradeCta": "شروع تصحیح",
+      "actionBookings": "{count} کلاس برنامه‌ریزی‌شده پیش‌رو",
+      "actionBookingsCta": "مدیریت کلاس‌ها",
+      "actionProfile": "تکمیل پروفایل و بازه‌های زمانی برای نمایش به زبان‌آموزان",
+      "actionProfileCta": "تکمیل پروفایل",
+      "actionEvaluate": "ثبت کارنامه و ارزیابی دوره‌ای زبان‌آموزان",
+      "actionEvaluateCta": "ثبت ارزیابی",
+      "actionsEmpty": "همه موارد شما به‌روز است و اقدام فوری وجود ندارد."
     },
     "profileExtra": {
       "credentialsTitle": "رزومه، مدارک و سوابق تدریس",

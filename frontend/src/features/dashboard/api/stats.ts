@@ -5,6 +5,11 @@ export interface AdminStats {
   total_users: number
   active_classes: number
   open_complaints: number
+  uptime_seconds?: number
+  uptime_percent?: number
+  active_users_count?: number
+  total_revenue?: number
+  currency?: string
 }
 
 export interface InstructorStats {
@@ -37,11 +42,17 @@ export interface InstructorStats {
   average_rating?: number | null
   review_count?: number
   completed_classes?: number
+  hours_taught?: number
   gross_earnings?: number
+  monthly_earnings?: number
   commission_rate?: number
   net_earnings?: number
   currency?: string
   open_slots_count?: number
+  daily_classes_7d?: Array<{
+    date: string
+    count: number
+  }>
   recent_reviews?: Array<{
     id: string
     student_name: string
@@ -64,6 +75,11 @@ export interface StudentStats {
   average_grade: number
   completed_classes?: number
   weak_areas_count?: number
+  course_progress_percent?: number
+  weekly_study_hours?: Array<{
+    date: string
+    hours: number
+  }>
   next_class?: {
     id: string
     instructor_id: string

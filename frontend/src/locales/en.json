@@ -223,6 +223,23 @@
         "connected": "Connected",
         "healthy": "Healthy",
         "degraded": "Degraded"
+      },
+      "heroHealth": {
+        "uptime": "Platform uptime",
+        "activeUsers": "Active users",
+        "revenue": "Total revenue",
+        "uptimeValue": "{percent}% steady"
+      },
+      "recentStatus": {
+        "label": "Status",
+        "active": "Active",
+        "suspended": "Suspended"
+      },
+      "trends": {
+        "users": "Registered accounts",
+        "pending": "Needs review",
+        "classes": "Live & scheduled",
+        "complaints": "Open tickets"
       }
     },
     "student": {
@@ -418,7 +435,15 @@
       "maintenanceWarning": "Maintenance mode is on: visitors get the “the system is being updated” message.",
       "securityNote": "Your admin email and role are changed from the “My profile” page, not here.",
       "saved": "Settings saved.",
-      "submit": "Save changes"
+      "submit": "Save changes",
+      "workspaces": {
+        "base": "Core policies",
+        "taxonomy": "Taxonomy & languages",
+        "integrations": "SMTP & payment gateway",
+        "templates": "Notification templates",
+        "policies": "Retention & rules",
+        "audit": "Audit log"
+      }
     },
     "complaints": {
       "eyebrow": "Support",
@@ -428,6 +453,16 @@
       "empty": "No complaints have been submitted yet.",
       "startedMessage": "Complaint “{subject}” is now in progress.",
       "resolvedMessage": "Complaint “{subject}” was resolved.",
+      "savedMessage": "Ticket details and reply saved for “{subject}”.",
+      "searchPlaceholder": "Search subject, details, or user…",
+      "openDrawer": "Review & reply",
+      "drawerTitle": "Support ticket details",
+      "officialReply": "Official reply (visible to submitter)",
+      "officialReplyPlaceholder": "Write your official response…",
+      "internalNote": "Confidential internal team note (never exposed to users)",
+      "internalNotePlaceholder": "Internal triage note or investigation summary…",
+      "assignedTo": "Assigned to",
+      "assignedToPlaceholder": "e.g. Academic Support Desk",
       "columns": {
         "subject": "Subject",
         "user": "User",
@@ -502,6 +537,7 @@
       "historyTitle": "My tickets",
       "historySubtitle": "Track the status of your submitted support tickets",
       "historyEmpty": "You have not submitted any tickets yet.",
+      "adminReplyLabel": "Institute Admin Reply:",
       "statusOpen": "Open",
       "statusInProgress": "In progress",
       "statusResolved": "Resolved"
@@ -542,7 +578,21 @@
       "homeworkQuickEmpty": "You are caught up on all homework.",
       "viewHomework": "Manage homework",
       "weakAreasAlert": "You have {count} active weak areas to practice",
-      "viewProgress": "View progress"
+      "viewProgress": "View progress",
+      "levelUpTitle": "Course Progress (Level Up)",
+      "levelBadge": "Level {level}",
+      "levelProgressHint": "{percent}% overall milestone completed across sessions & homework",
+      "studyChartTitle": "Study Hours this Week",
+      "studyChartSubtitle": "Daily study and class time over the past 7 days",
+      "studyHoursUnit": "hrs",
+      "weeklyTotalHours": "Weekly total: {hours} hrs",
+      "countdownLabel": "Starts in",
+      "countdownNow": "Ready to join",
+      "countdownDays": "{days}d {time}",
+      "joinClassBtn": "Join Class",
+      "trendActive": "Active schedule",
+      "trendPending": "Needs action",
+      "trendScore": "Overall avg"
     },
     "discovery": {
       "allLanguages": "All languages",
@@ -774,7 +824,27 @@
       "quickLinksTitle": "Quick teaching shortcuts",
       "trialTag": "Trial session",
       "startClass": "Enter session",
-      "allReviewsLink": "All reviews & earnings"
+      "allReviewsLink": "All reviews & earnings",
+      "heroTotalStudents": "Total Students",
+      "heroRating": "Rating",
+      "heroHoursTaught": "Hours Taught",
+      "hoursUnit": "hrs",
+      "monthlyEarningsCard": "Earnings this Month",
+      "monthlyEarningsHint": "Net earnings this calendar month",
+      "classesChartTitle": "Classes Taught per Day",
+      "classesChartSubtitle": "Daily teaching volume over the past 7 days",
+      "classesChartDataset": "Classes",
+      "pendingActionsTitle": "Pending Actions",
+      "pendingActionsSubtitle": "Priority teaching tasks with direct shortcuts",
+      "actionGrade": "{count} homework submissions to grade",
+      "actionGradeCta": "Grade now",
+      "actionBookings": "{count} upcoming classes scheduled",
+      "actionBookingsCta": "View classes",
+      "actionProfile": "Complete your profile & open slots for student discovery",
+      "actionProfileCta": "Complete setup",
+      "actionEvaluate": "Record periodic student progress evaluations",
+      "actionEvaluateCta": "Evaluations",
+      "actionsEmpty": "You are all caught up — no urgent pending actions."
     },
     "profileExtra": {
       "credentialsTitle": "Resume, certifications & teaching history",

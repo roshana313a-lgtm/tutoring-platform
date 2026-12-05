@@ -1,13 +1,32 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { LoaderCircle, ShieldBan, ShieldCheck, Users } from 'lucide-vue-next'
+import {
+  LoaderCircle,
+  Pencil,
+  Search,
+  ShieldBan,
+  ShieldCheck,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-vue-next'
 
-import { fetchUsers, toggleUserSuspension } from '../api/users'
-import type { User } from '../../auth/api/auth'
+import { formatNumber } from '../../../i18n/format'
 import { resolveMediaUrl } from '../../../shared/api/media'
+import { useToast } from '../../../shared/ui/useToast'
+import type { User } from '../../auth/api/auth'
+import {
+  createAdminUser,
+  fetchUsers,
+  toggleUserSuspension,
+  updateAdminUser,
+} from '../api/users'
 
-const { t } = useI18n()
+const PAGE_SIZE = 10
+
+const { t, locale } = useI18n()
+const toast = useToast()
 
 const users = ref<User[]>([])
 const loading = ref(true)
@@ -15,6 +34,57 @@ const loadError = ref('')
 const actionError = ref('')
 const successMessage = ref('')
 const busyId = ref<string | null>(null)
+
+const searchQuery = ref('')
+const roleFilter = ref<'all' | 'student' | 'instructor' | 'admin'>('all')
+const statusFilter = ref<'all' | 'active' | 'suspended'>('all')
+const includeAdmins = ref(false)
+const currentPage = ref(1)
+
+const showCreateAdmin = ref(false)
+const createSubmitting = ref(false)
+const createForm = reactive({
+  full_name: '',
+  email: '',
+  password: '',
+  phone_number: '',
+})
+
+const editingUser = ref<User | null>(null)
+const editSubmitting = ref(false)
+const editForm = reactive({
+  full_name: '',
+  phone_number: '',
+  timezone: 'Asia/Tehran',
+  current_level: '',
+  hourly_rate: 0,
+  education_level: '',
+})
+
+const filteredUsers = computed(() => {
+  const q = searchQuery.value.trim().toLowerCase()
+  return users.value.filter((u) => {
+    if (roleFilter.value !== 'all' && u.role !== roleFilter.value) return false
+    if (statusFilter.value === 'active' && u.is_active === false) return false
+    if (statusFilter.value === 'suspended' && u.is_active !== false) return false
+    if (!q) return true
+    return (
+      displayName(u).toLowerCase().includes(q) ||
+      u.email.toLowerCase().includes(q)
+    )
+  })
+})
+
+const totalPages = computed(() => Math.max(1, Math.ceil(filteredUsers.value.length / PAGE_SIZE)))
+
+const pagedUsers = computed(() => {
+  const start = (currentPage.value - 1) * PAGE_SIZE
+  return filteredUsers.value.slice(start, start + PAGE_SIZE)
+})
+
+watch([searchQuery, roleFilter, statusFilter], () => {
+  currentPage.value = 1
+})
 
 function displayName(user: User): string {
   const fullName = user.full_name?.trim()
@@ -30,20 +100,28 @@ function initial(user: User): string {
 }
 
 function roleLabel(user: User): string {
+  if (user.role === 'admin') return t('roles.admin')
   return user.role === 'instructor' ? t('roles.instructor') : t('roles.student')
 }
 
-async function load(): Promise<void> {
+async function load(withAdmins = includeAdmins.value): Promise<void> {
   loading.value = true
   loadError.value = ''
 
   try {
-    users.value = await fetchUsers()
+    users.value = withAdmins ? await fetchUsers(true) : await fetchUsers()
   } catch {
     loadError.value = t('errors.users')
   } finally {
     loading.value = false
   }
+}
+
+async function toggleIncludeAdmins(): Promise<void> {
+  if (!includeAdmins.value && roleFilter.value === 'admin') {
+    roleFilter.value = 'all'
+  }
+  await load(includeAdmins.value)
 }
 
 async function toggle(user: User): Promise<void> {
@@ -56,17 +134,101 @@ async function toggle(user: User): Promise<void> {
     users.value = users.value.map((item) =>
       item.id === updated.id ? { ...item, is_active: updated.is_active } : item,
     )
-    successMessage.value = updated.is_active
+    const msg = updated.is_active
       ? t('admin.users.activatedMessage', { name: displayName(user) })
       : t('admin.users.suspendedMessage', { name: displayName(user) })
+    successMessage.value = msg
+    toast.success(msg)
   } catch {
     actionError.value = t('errors.userToggle')
+    toast.error(t('errors.userToggle'))
   } finally {
     busyId.value = null
   }
 }
 
-onMounted(load)
+function openEditDrawer(user: User): void {
+  editingUser.value = user
+  editForm.full_name = user.full_name ?? ''
+  editForm.phone_number = user.phone_number ?? ''
+  editForm.timezone = user.timezone || 'Asia/Tehran'
+  editForm.current_level = user.current_level ?? ''
+  editForm.hourly_rate = user.hourly_rate ?? 0
+  editForm.education_level = user.education_level ?? ''
+}
+
+async function submitEditUser(): Promise<void> {
+  if (!editingUser.value) return
+  editSubmitting.value = true
+  actionError.value = ''
+  successMessage.value = ''
+  try {
+    const payload =
+      editingUser.value.role === 'instructor'
+        ? {
+            full_name: editForm.full_name.trim(),
+            phone_number: editForm.phone_number.trim(),
+            timezone: editForm.timezone.trim(),
+            hourly_rate: Number(editForm.hourly_rate),
+            education_level: editForm.education_level.trim(),
+          }
+        : editingUser.value.role === 'student'
+          ? {
+              full_name: editForm.full_name.trim(),
+              phone_number: editForm.phone_number.trim(),
+              timezone: editForm.timezone.trim(),
+              current_level: editForm.current_level.trim(),
+            }
+          : {
+              full_name: editForm.full_name.trim(),
+              phone_number: editForm.phone_number.trim(),
+              timezone: editForm.timezone.trim(),
+            }
+
+    const updated = await updateAdminUser(editingUser.value.id, payload)
+    users.value = users.value.map((item) => (item.id === updated.id ? updated : item))
+    editingUser.value = null
+    successMessage.value = `اطلاعات ${displayName(updated)} با موفقیت به‌روزرسانی شد.`
+    toast.success(successMessage.value)
+  } catch {
+    actionError.value = 'به‌روزرسانی اطلاعات کاربر ناموفق بود.'
+    toast.error(actionError.value)
+  } finally {
+    editSubmitting.value = false
+  }
+}
+
+async function submitCreateAdmin(): Promise<void> {
+  createSubmitting.value = true
+  actionError.value = ''
+  successMessage.value = ''
+  try {
+    const created = await createAdminUser({
+      full_name: createForm.full_name.trim(),
+      email: createForm.email.trim(),
+      password: createForm.password,
+      phone_number: createForm.phone_number.trim(),
+    })
+    showCreateAdmin.value = false
+    createForm.full_name = ''
+    createForm.email = ''
+    createForm.password = ''
+    createForm.phone_number = ''
+    includeAdmins.value = true
+    await load(true)
+    successMessage.value = `مدیر جدید «${displayName(created)}» با موفقیت ایجاد شد.`
+    toast.success(successMessage.value)
+  } catch {
+    actionError.value = 'ایجاد حساب مدیر جدید ناموفق بود (ایمیل تکراری یا اطلاعات نامعتبر).'
+    toast.error(actionError.value)
+  } finally {
+    createSubmitting.value = false
+  }
+}
+
+onMounted(() => {
+  void load(false)
+})
 </script>
 
 <template>
@@ -77,10 +239,21 @@ onMounted(load)
         <h2>{{ t('admin.users.title') }}</h2>
         <p class="subtitle">{{ t('admin.users.subtitle') }}</p>
       </div>
-      <span class="counter">
-        <Users :size="15" />
-        {{ t('admin.users.count', { count: users.length }) }}
-      </span>
+      <div class="header-actions">
+        <button
+          type="button"
+          class="action primary-btn"
+          data-test="open-create-admin"
+          @click="showCreateAdmin = true"
+        >
+          <UserPlus :size="15" />
+          افزودن مدیر جدید
+        </button>
+        <span class="counter">
+          <Users :size="15" />
+          {{ t('admin.users.count', { count: users.length }) }}
+        </span>
+      </div>
     </header>
 
     <p v-if="successMessage" class="banner banner-success" data-test="users-success">
@@ -89,6 +262,43 @@ onMounted(load)
     <p v-if="actionError" class="banner banner-error" role="alert" data-test="users-action-error">
       {{ actionError }}
     </p>
+
+    <div class="toolbar-row">
+      <label class="search-box">
+        <Search :size="15" aria-hidden="true" />
+        <input
+          v-model="searchQuery"
+          type="search"
+          placeholder="جستجوی نام یا ایمیل کاربر…"
+          data-test="users-search"
+        />
+      </label>
+
+      <div class="filter-controls">
+        <select v-model="roleFilter" class="select-control" data-test="users-role-filter">
+          <option value="all">همه نقش‌ها</option>
+          <option value="student">زبان‌آموز</option>
+          <option value="instructor">مدرس</option>
+          <option v-if="includeAdmins" value="admin">مدیر</option>
+        </select>
+
+        <select v-model="statusFilter" class="select-control" data-test="users-status-filter">
+          <option value="all">همه وضعیت‌ها</option>
+          <option value="active">فعال</option>
+          <option value="suspended">مسدود</option>
+        </select>
+
+        <label class="checkbox-label">
+          <input
+            v-model="includeAdmins"
+            type="checkbox"
+            data-test="users-include-admins"
+            @change="toggleIncludeAdmins"
+          />
+          نمایش حساب‌های مدیر
+        </label>
+      </div>
+    </div>
 
     <div class="panel">
       <p v-if="loading" class="state" data-test="users-loading">
@@ -100,7 +310,7 @@ onMounted(load)
         {{ loadError }}
       </p>
 
-      <p v-else-if="users.length === 0" class="state" data-test="users-empty">
+      <p v-else-if="filteredUsers.length === 0" class="state" data-test="users-empty">
         {{ t('admin.users.empty') }}
       </p>
 
@@ -116,7 +326,7 @@ onMounted(load)
             </tr>
           </thead>
           <tbody>
-            <tr v-for="user in users" :key="user.id" data-test="user-row">
+            <tr v-for="user in pagedUsers" :key="user.id" data-test="user-row">
               <td class="name">
                 <span class="name-cell">
                   <img
@@ -144,23 +354,147 @@ onMounted(load)
                 </span>
               </td>
               <td>
-                <button
-                  type="button"
-                  class="action"
-                  :class="user.is_active === false ? 'activate' : 'suspend'"
-                  data-test="toggle-button"
-                  :disabled="busyId === user.id"
-                  @click="toggle(user)"
-                >
-                  <ShieldCheck v-if="user.is_active === false" :size="15" />
-                  <ShieldBan v-else :size="15" />
-                  {{ user.is_active === false ? t('admin.users.activate') : t('admin.users.suspend') }}
-                </button>
+                <div class="row-actions">
+                  <button
+                    type="button"
+                    class="action edit-btn"
+                    data-test="edit-user"
+                    @click="openEditDrawer(user)"
+                  >
+                    <Pencil :size="14" />
+                    ویرایش
+                  </button>
+                  <button
+                    type="button"
+                    class="action"
+                    :class="user.is_active === false ? 'activate' : 'suspend'"
+                    data-test="toggle-button"
+                    :disabled="busyId === user.id"
+                    @click="toggle(user)"
+                  >
+                    <ShieldCheck v-if="user.is_active === false" :size="15" />
+                    <ShieldBan v-else :size="15" />
+                    {{ user.is_active === false ? t('admin.users.activate') : t('admin.users.suspend') }}
+                  </button>
+                </div>
               </td>
             </tr>
           </tbody>
         </table>
+
+        <div v-if="totalPages > 1" class="pager" data-test="users-pager">
+          <button type="button" class="action" :disabled="currentPage <= 1" @click="currentPage -= 1">
+            صفحه قبل
+          </button>
+          <span class="pager-info tabular">
+            صفحه {{ formatNumber(currentPage, locale) }} از {{ formatNumber(totalPages, locale) }}
+          </span>
+          <button type="button" class="action" :disabled="currentPage >= totalPages" @click="currentPage += 1">
+            صفحه بعد
+          </button>
+        </div>
       </div>
+    </div>
+
+    <!-- Create Admin Modal -->
+    <div
+      v-if="showCreateAdmin"
+      class="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      data-test="create-admin-modal"
+      @click.self="showCreateAdmin = false"
+    >
+      <form class="modal-card" @submit.prevent="submitCreateAdmin">
+        <header class="modal-head">
+          <h3>ایجاد حساب مدیر جدید</h3>
+          <button type="button" class="close-btn" @click="showCreateAdmin = false">
+            <X :size="16" />
+          </button>
+        </header>
+
+        <label class="field">
+          <span>نام و نام خانوادگی</span>
+          <input v-model="createForm.full_name" required type="text" data-test="admin-create-name" />
+        </label>
+        <label class="field">
+          <span>ایمیل سازمانی</span>
+          <input v-model="createForm.email" required type="email" dir="ltr" data-test="admin-create-email" />
+        </label>
+        <label class="field">
+          <span>رمز عبور اولیه (حداقل ۸ کاراکتر)</span>
+          <input v-model="createForm.password" required minlength="8" type="password" dir="ltr" data-test="admin-create-password" />
+        </label>
+        <label class="field">
+          <span>شماره تماس (اختیاری)</span>
+          <input v-model="createForm.phone_number" type="text" dir="ltr" data-test="admin-create-phone" />
+        </label>
+
+        <div class="modal-actions">
+          <button type="button" class="action" @click="showCreateAdmin = false">انصراف</button>
+          <button type="submit" class="action primary-btn" :disabled="createSubmitting" data-test="admin-create-submit">
+            {{ createSubmitting ? 'در حال ایجاد…' : 'ایجاد مدیر' }}
+          </button>
+        </div>
+      </form>
+    </div>
+
+    <!-- Edit User Drawer -->
+    <div
+      v-if="editingUser"
+      class="drawer-backdrop"
+      role="dialog"
+      aria-modal="true"
+      data-test="edit-user-drawer"
+      @click.self="editingUser = null"
+    >
+      <form class="drawer-panel" @submit.prevent="submitEditUser">
+        <header class="modal-head">
+          <div>
+            <p class="eyebrow">ویرایش مشخصات کاربر</p>
+            <h3>{{ editingUser.email }}</h3>
+          </div>
+          <button type="button" class="close-btn" @click="editingUser = null">
+            <X :size="16" />
+          </button>
+        </header>
+
+        <label class="field">
+          <span>نام و نام خانوادگی</span>
+          <input v-model="editForm.full_name" required type="text" data-test="edit-user-name" />
+        </label>
+        <label class="field">
+          <span>شماره تماس</span>
+          <input v-model="editForm.phone_number" type="text" dir="ltr" data-test="edit-user-phone" />
+        </label>
+        <label class="field">
+          <span>منطقه زمانی</span>
+          <input v-model="editForm.timezone" type="text" dir="ltr" data-test="edit-user-timezone" />
+        </label>
+
+        <label v-if="editingUser.role === 'student'" class="field">
+          <span>سطح زبان‌آموز</span>
+          <input v-model="editForm.current_level" type="text" data-test="edit-user-level" />
+        </label>
+
+        <template v-if="editingUser.role === 'instructor'">
+          <label class="field">
+            <span>نرخ هر ساعت تدریس</span>
+            <input v-model.number="editForm.hourly_rate" type="number" min="0" data-test="edit-user-rate" />
+          </label>
+          <label class="field">
+            <span>مقطع تحصیلی</span>
+            <input v-model="editForm.education_level" type="text" data-test="edit-user-education" />
+          </label>
+        </template>
+
+        <div class="modal-actions">
+          <button type="button" class="action" @click="editingUser = null">بستن</button>
+          <button type="submit" class="action primary-btn" :disabled="editSubmitting" data-test="edit-user-submit">
+            {{ editSubmitting ? 'در حال ذخیره…' : 'ذخیره تغییرات' }}
+          </button>
+        </div>
+      </form>
     </div>
   </section>
 </template>
@@ -176,11 +510,18 @@ onMounted(load)
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 16px;
   padding: 24px 28px;
   background: var(--card-bg);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow);
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
 .eyebrow {
@@ -232,6 +573,63 @@ onMounted(load)
   border: 1px solid var(--error);
   background: rgba(185, 28, 28, 0.08);
   color: var(--error);
+}
+
+.toolbar-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.search-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 240px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card-bg);
+  color: var(--text-muted);
+}
+
+.search-box input {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--font-size-sm);
+  outline: none;
+}
+
+.filter-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.select-control {
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card-bg);
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--font-size-xs);
+}
+
+.checkbox-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  cursor: pointer;
 }
 
 .panel {
@@ -351,22 +749,40 @@ onMounted(load)
   color: var(--error);
 }
 
+.row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .action {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   padding: 7px 13px;
   border-radius: var(--radius);
-  border: 1px solid transparent;
+  border: 1px solid var(--border);
   background: transparent;
+  color: var(--text);
   font-family: inherit;
   font-size: var(--font-size-xs);
   font-weight: 700;
   cursor: pointer;
-  transition:
-    background 0.2s ease,
-    color 0.2s ease,
-    border-color 0.2s ease;
+}
+
+.primary-btn {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: #fff;
+}
+
+.primary-btn:hover:not(:disabled) {
+  background: var(--primary-hover);
+}
+
+.edit-btn:hover {
+  border-color: var(--primary);
+  color: var(--primary);
 }
 
 .suspend {
@@ -385,12 +801,116 @@ onMounted(load)
   color: #fff;
 }
 
-.activate:hover:not(:disabled) {
-  background: var(--primary-hover);
-}
-
 .action:disabled {
   cursor: not-allowed;
   opacity: 0.6;
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  padding-top: 14px;
+}
+
+.pager-info {
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.modal-backdrop,
+.drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  background: rgba(15, 23, 42, 0.45);
+}
+
+.modal-backdrop {
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.drawer-backdrop {
+  justify-content: flex-end;
+}
+
+.modal-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(440px, 100%);
+  padding: 24px;
+  border-radius: var(--radius-lg);
+  background: var(--card-bg);
+}
+
+.drawer-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(440px, 100vw);
+  height: 100%;
+  overflow-y: auto;
+  padding: 24px;
+  background: var(--card-bg);
+}
+
+.modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.modal-head h3 {
+  margin: 0;
+  color: var(--primary);
+}
+
+.close-btn {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+}
+
+.field input {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--font-size-sm);
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 8px;
 }
 </style>

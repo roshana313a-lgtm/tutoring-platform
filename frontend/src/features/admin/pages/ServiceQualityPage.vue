@@ -1,16 +1,78 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { CalendarDays, LoaderCircle, ShieldBan, Star } from 'lucide-vue-next'
+import {
+  Activity,
+  BarChart3,
+  CalendarDays,
+  Download,
+  History,
+  LoaderCircle,
+  MessageSquareWarning,
+  ShieldBan,
+  Star,
+  X,
+} from 'lucide-vue-next'
 
-import { formatNumber } from '../../../i18n/format'
+import { formatDate, formatNumber } from '../../../i18n/format'
+import { useToast } from '../../../shared/ui/useToast'
+import {
+  cancelBookingByAdmin,
+  correctBookingAttendance,
+  downloadAdminCsv,
+  fetchAdminBookings,
+  fetchAdminHealth,
+  fetchAdminReviews,
+  fetchAnalyticsSummary,
+  moderateReview,
+  type AdminAnalyticsSummary,
+  type AdminBookingItem,
+  type AdminHealthDiagnostics,
+  type AdminReviewItem,
+} from '../api/governance'
 import { fetchServiceQuality, type ServiceQuality } from '../api/quality'
 
+type QualityTab = 'bookings' | 'reviews' | 'analytics' | 'health'
+
 const { t, locale } = useI18n()
+const toast = useToast()
 
 const quality = ref<ServiceQuality | null>(null)
 const loading = ref(true)
 const loadError = ref('')
+
+const activeTab = ref<QualityTab>('bookings')
+const tabLoaded = reactive<Record<QualityTab, boolean>>({
+  bookings: false,
+  reviews: false,
+  analytics: false,
+  health: false,
+})
+const tabLoading = ref(false)
+const tabError = ref('')
+
+const bookings = ref<AdminBookingItem[]>([])
+const bookingFilter = ref<'all' | 'disputed' | 'completed' | 'upcoming'>('all')
+const historyModalBooking = ref<AdminBookingItem | null>(null)
+const attendanceModalBooking = ref<AdminBookingItem | null>(null)
+const attendanceForm = reactive<{
+  attendance: 'present' | 'late' | 'absent' | 'excused'
+  reason: string
+}>({ attendance: 'present', reason: '' })
+const cancelModalBooking = ref<AdminBookingItem | null>(null)
+const cancelReason = ref('')
+const bookingBusy = ref(false)
+
+const reviews = ref<AdminReviewItem[]>([])
+const moderatingReview = ref<AdminReviewItem | null>(null)
+const moderationForm = reactive<{
+  moderation_status: 'published' | 'hidden' | 'rejected'
+  reason: string
+}>({ moderation_status: 'hidden', reason: '' })
+const reviewBusy = ref(false)
+
+const analyticsSummary = ref<AdminAnalyticsSummary | null>(null)
+const healthDiagnostics = ref<AdminHealthDiagnostics | null>(null)
 
 const metrics = computed(() => {
   const hasRatings = (quality.value?.average_rating ?? 0) > 0
@@ -46,6 +108,17 @@ const metrics = computed(() => {
   ]
 })
 
+const filteredBookings = computed(() => {
+  return bookings.value.filter((b) => {
+    if (bookingFilter.value === 'disputed') return Boolean(b.attendance_dispute_reason)
+    if (bookingFilter.value === 'completed') return b.status === 'completed'
+    if (bookingFilter.value === 'upcoming') {
+      return b.status === 'confirmed' || b.status === 'rescheduled'
+    }
+    return true
+  })
+})
+
 async function load(): Promise<void> {
   loading.value = true
   loadError.value = ''
@@ -56,6 +129,117 @@ async function load(): Promise<void> {
     loadError.value = t('errors.quality')
   } finally {
     loading.value = false
+  }
+}
+
+async function selectTab(tab: QualityTab): Promise<void> {
+  activeTab.value = tab
+  tabError.value = ''
+  tabLoading.value = true
+  try {
+    if (tab === 'bookings') {
+      bookings.value = await fetchAdminBookings()
+    } else if (tab === 'reviews') {
+      reviews.value = await fetchAdminReviews()
+    } else if (tab === 'analytics') {
+      analyticsSummary.value = await fetchAnalyticsSummary()
+    } else if (tab === 'health') {
+      healthDiagnostics.value = await fetchAdminHealth()
+    }
+    tabLoaded[tab] = true
+  } catch {
+    tabError.value = 'بارگذاری اطلاعات این بخش ناموفق بود.'
+  } finally {
+    tabLoading.value = false
+  }
+}
+
+function openAttendanceModal(booking: AdminBookingItem): void {
+  attendanceModalBooking.value = booking
+  attendanceForm.attendance =
+    booking.attendance === 'pending' ? 'present' : booking.attendance
+  attendanceForm.reason = booking.attendance_dispute_reason
+    ? `بررسی اعتراض زبان‌آموز: ${booking.attendance_dispute_reason}`
+    : ''
+}
+
+async function submitAttendanceCorrection(): Promise<void> {
+  if (!attendanceModalBooking.value || attendanceForm.reason.trim().length < 3) return
+  bookingBusy.value = true
+  try {
+    const updated = await correctBookingAttendance(
+      attendanceModalBooking.value.id,
+      attendanceForm.attendance,
+      attendanceForm.reason.trim(),
+    )
+    bookings.value = bookings.value.map((b) => (b.id === updated.id ? updated : b))
+    attendanceModalBooking.value = null
+    toast.success('حضور و غیاب اصلاح و در تاریخچه ممیزی ثبت شد.')
+  } catch {
+    toast.error('اصلاح حضور و غیاب ناموفق بود.')
+  } finally {
+    bookingBusy.value = false
+  }
+}
+
+function openCancelModal(booking: AdminBookingItem): void {
+  cancelModalBooking.value = booking
+  cancelReason.value = ''
+}
+
+async function submitAdminCancel(): Promise<void> {
+  if (!cancelModalBooking.value || cancelReason.value.trim().length < 3) return
+  bookingBusy.value = true
+  try {
+    const updated = await cancelBookingByAdmin(cancelModalBooking.value.id, cancelReason.value.trim())
+    bookings.value = bookings.value.map((b) => (b.id === updated.id ? updated : b))
+    cancelModalBooking.value = null
+    toast.success('جلسه توسط مدیر لغو و زمان مدرس آزاد شد.')
+  } catch {
+    toast.error('لغو جلسه ناموفق بود.')
+  } finally {
+    bookingBusy.value = false
+  }
+}
+
+function openModerationModal(
+  review: AdminReviewItem,
+  targetStatus: 'published' | 'hidden' | 'rejected',
+): void {
+  moderatingReview.value = review
+  moderationForm.moderation_status = targetStatus
+  moderationForm.reason =
+    review.moderation_request?.reason
+      ? `بررسی درخواست مدرس: ${review.moderation_request.reason}`
+      : ''
+}
+
+async function submitReviewModeration(): Promise<void> {
+  if (!moderatingReview.value || moderationForm.reason.trim().length < 2) return
+  reviewBusy.value = true
+  try {
+    await moderateReview(
+      moderatingReview.value.id,
+      moderationForm.moderation_status,
+      moderationForm.reason.trim(),
+    )
+    reviews.value = await fetchAdminReviews()
+    quality.value = await fetchServiceQuality()
+    moderatingReview.value = null
+    toast.success('وضعیت انتشار نظر به‌روزرسانی شد.')
+  } catch {
+    toast.error('ثبت تصمیم بازبینی نظر ناموفق بود.')
+  } finally {
+    reviewBusy.value = false
+  }
+}
+
+async function handleCsvExport(kind: 'users' | 'bookings' | 'audit' | 'revenue'): Promise<void> {
+  try {
+    await downloadAdminCsv(kind)
+    toast.success('فایل خروجی CSV با موفقیت آماده و دانلود شد.')
+  } catch {
+    toast.error('دانلود خروجی CSV ناموفق بود.')
   }
 }
 
@@ -95,6 +279,371 @@ onMounted(load)
     <p class="note" data-test="quality-note">
       {{ t('admin.quality.note') }}
     </p>
+
+    <!-- Operational Oversight Workspace -->
+    <section class="panel oversight-panel" data-test="quality-oversight">
+      <div class="oversight-tabs" role="tablist">
+        <button
+          type="button"
+          class="tab-btn"
+          :class="{ 'tab-active': activeTab === 'bookings' }"
+          data-test="quality-tab-bookings"
+          @click="selectTab('bookings')"
+        >
+          <CalendarDays :size="15" />
+          نظارت بر کلاس‌ها و حضور و غیاب
+        </button>
+        <button
+          type="button"
+          class="tab-btn"
+          :class="{ 'tab-active': activeTab === 'reviews' }"
+          data-test="quality-tab-reviews"
+          @click="selectTab('reviews')"
+        >
+          <MessageSquareWarning :size="15" />
+          بازبینی نظرات و امتیازها
+        </button>
+        <button
+          type="button"
+          class="tab-btn"
+          :class="{ 'tab-active': activeTab === 'analytics' }"
+          data-test="quality-tab-analytics"
+          @click="selectTab('analytics')"
+        >
+          <BarChart3 :size="15" />
+          گزارش جامع مالی و خروجی CSV
+        </button>
+        <button
+          type="button"
+          class="tab-btn"
+          :class="{ 'tab-active': activeTab === 'health' }"
+          data-test="quality-tab-health"
+          @click="selectTab('health')"
+        >
+          <Activity :size="15" />
+          سلامت سیستم و صف‌ها
+        </button>
+      </div>
+
+      <p v-if="tabLoading" class="state">
+        <LoaderCircle :size="16" class="spin" />
+        {{ t('common.loading') }}
+      </p>
+      <p v-else-if="tabError" class="state state-error">{{ tabError }}</p>
+
+      <!-- Tab: Bookings & Attendance -->
+      <div v-else-if="activeTab === 'bookings'" class="tab-content" data-test="bookings-oversight-panel">
+        <div class="subbar">
+          <div class="subbar-left">
+            <select v-model="bookingFilter" class="select-control" data-test="bookings-filter">
+              <option value="all">همه جلسات</option>
+              <option value="disputed">دارای اعتراض حضور و غیاب</option>
+              <option value="completed">تکمیل‌شده</option>
+              <option value="upcoming">پیش‌رو</option>
+            </select>
+          </div>
+          <button type="button" class="action" data-test="load-bookings-btn" @click="selectTab('bookings')">
+            بروزرسانی لیست کلاس‌ها
+          </button>
+        </div>
+
+        <p v-if="!tabLoaded.bookings" class="muted-prompt">
+          برای مشاهده و اصلاح وضعیت کلاس‌ها و حضور و غیاب، روی دکمه «بروزرسانی لیست کلاس‌ها» یا تب بالا کلیک کنید.
+        </p>
+        <p v-else-if="filteredBookings.length === 0" class="muted-prompt">
+          جلسه‌ای مطابق این فیلتر یافت نشد.
+        </p>
+        <div v-else class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>زبان‌آموز</th>
+                <th>مدرس</th>
+                <th>زمان جلسه</th>
+                <th>وضعیت رزرو</th>
+                <th>حضور و غیاب</th>
+                <th>اقدام</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="b in filteredBookings" :key="b.id" data-test="admin-booking-row">
+                <td>{{ b.student_name }}</td>
+                <td>{{ b.instructor_name }}</td>
+                <td class="tabular">{{ formatDate(b.start_at, locale) }}</td>
+                <td>{{ b.status }}</td>
+                <td>
+                  <span class="att-badge">{{ b.attendance }}</span>
+                  <div v-if="b.attendance_dispute_reason" class="dispute-note">
+                    اعتراض: {{ b.attendance_dispute_reason }}
+                  </div>
+                </td>
+                <td>
+                  <div class="row-actions">
+                    <button
+                      type="button"
+                      class="action"
+                      data-test="correct-attendance-btn"
+                      @click="openAttendanceModal(b)"
+                    >
+                      اصلاح حضور
+                    </button>
+                    <button
+                      v-if="b.status === 'confirmed' || b.status === 'rescheduled'"
+                      type="button"
+                      class="action danger"
+                      data-test="admin-cancel-booking-btn"
+                      @click="openCancelModal(b)"
+                    >
+                      لغو مدیر
+                    </button>
+                    <button
+                      type="button"
+                      class="action"
+                      data-test="booking-history-btn"
+                      @click="historyModalBooking = b"
+                    >
+                      <History :size="13" />
+                      تاریخچه ({{ b.history.length }})
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Tab: Review Moderation -->
+      <div v-else-if="activeTab === 'reviews'" class="tab-content" data-test="reviews-moderation-panel">
+        <p v-if="reviews.length === 0" class="muted-prompt">هنوز نظری ثبت نشده است.</p>
+        <div v-else class="review-list">
+          <article v-for="rev in reviews" :key="rev.id" class="review-card" data-test="admin-review-row">
+            <div class="review-head">
+              <div>
+                <strong>{{ rev.student_name }}</strong> درباره <strong>{{ rev.instructor_name }}</strong>
+                <span class="rating-pill tabular">★ {{ rev.rating }} / 5</span>
+              </div>
+              <span class="mod-chip" :class="`mod-${rev.moderation_status}`">
+                {{ rev.moderation_status }}
+              </span>
+            </div>
+            <p class="review-comment">{{ rev.comment }}</p>
+            <p v-if="rev.moderation_request" class="dispute-note">
+              درخواست بازبینی مدرس ({{ rev.moderation_request.status }}): {{ rev.moderation_request.reason }}
+            </p>
+            <p v-if="rev.moderation_reason" class="muted-small">
+              دلیل تصمیم مدیر: {{ rev.moderation_reason }}
+            </p>
+            <div class="row-actions">
+              <button
+                type="button"
+                class="action approve"
+                data-test="moderate-publish"
+                @click="openModerationModal(rev, 'published')"
+              >
+                انتشار
+              </button>
+              <button
+                type="button"
+                class="action"
+                data-test="moderate-hide"
+                @click="openModerationModal(rev, 'hidden')"
+              >
+                مخفی‌سازی
+              </button>
+              <button
+                type="button"
+                class="action danger"
+                data-test="moderate-reject"
+                @click="openModerationModal(rev, 'rejected')"
+              >
+                رد نظر
+              </button>
+            </div>
+          </article>
+        </div>
+      </div>
+
+      <!-- Tab: Analytics & CSV Exports -->
+      <div v-else-if="activeTab === 'analytics' && analyticsSummary" class="tab-content" data-test="analytics-summary-panel">
+        <div class="summary-grid">
+          <div class="summary-box">
+            <span>درآمد ناخالص جلسات تکمیل‌شده</span>
+            <strong class="tabular">
+              {{ formatNumber(analyticsSummary.revenue.gross_revenue, locale) }} {{ analyticsSummary.revenue.currency }}
+            </strong>
+          </div>
+          <div class="summary-box">
+            <span>سهم کمیسیون مؤسسه ({{ analyticsSummary.revenue.commission_rate }}٪)</span>
+            <strong class="tabular">
+              {{ formatNumber(analyticsSummary.revenue.commission_revenue, locale) }} {{ analyticsSummary.revenue.currency }}
+            </strong>
+          </div>
+          <div class="summary-box">
+            <span>خالص تسویه مدرسان</span>
+            <strong class="tabular">
+              {{ formatNumber(analyticsSummary.revenue.net_instructor_payouts, locale) }} {{ analyticsSummary.revenue.currency }}
+            </strong>
+          </div>
+          <div class="summary-box">
+            <span>جلسات دارای اعتراض حضور</span>
+            <strong class="tabular">{{ formatNumber(analyticsSummary.bookings.disputed_attendance, locale) }}</strong>
+          </div>
+        </div>
+
+        <div class="export-bar">
+          <span class="export-title">خروجی‌های CSV ایمن (UTF-8 BOM):</span>
+          <button type="button" class="action" data-test="export-users-csv" @click="handleCsvExport('users')">
+            <Download :size="14" />
+            کاربران
+          </button>
+          <button type="button" class="action" data-test="export-bookings-csv" @click="handleCsvExport('bookings')">
+            <Download :size="14" />
+            کلاس‌ها
+          </button>
+          <button type="button" class="action" data-test="export-revenue-csv" @click="handleCsvExport('revenue')">
+            <Download :size="14" />
+            درآمد و کمیسیون
+          </button>
+          <button type="button" class="action" data-test="export-audit-csv" @click="handleCsvExport('audit')">
+            <Download :size="14" />
+            گزارش ممیزی
+          </button>
+        </div>
+      </div>
+
+      <!-- Tab: System Health -->
+      <div v-else-if="activeTab === 'health' && healthDiagnostics" class="tab-content" data-test="health-diagnostics-panel">
+        <div class="summary-grid">
+          <div class="summary-box">
+            <span>وضعیت سرویس</span>
+            <strong>{{ healthDiagnostics.status }} ({{ healthDiagnostics.uptime_seconds }}s)</strong>
+          </div>
+          <div class="summary-box">
+            <span>تنظیمات SMTP</span>
+            <strong>{{ healthDiagnostics.smtp_configured ? 'پیکربندی شده' : 'ناقص' }}</strong>
+          </div>
+          <div class="summary-box">
+            <span>درگاه پرداخت</span>
+            <strong>
+              {{ healthDiagnostics.payment_provider }}
+              ({{ healthDiagnostics.payment_sandbox_mode ? 'Sandbox' : 'Live' }})
+            </strong>
+          </div>
+          <div class="summary-box">
+            <span>صف بررسی‌های باز</span>
+            <strong class="tabular">
+              {{ healthDiagnostics.pending_instructors }} مدرس / {{ healthDiagnostics.open_complaints }} تیکت / {{ healthDiagnostics.pending_moderation }} نظر
+            </strong>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Attendance Correction Modal -->
+    <div v-if="attendanceModalBooking" class="modal-backdrop" role="dialog" aria-modal="true" data-test="attendance-modal">
+      <form class="modal-card" @submit.prevent="submitAttendanceCorrection">
+        <header class="modal-head">
+          <h3>اصلاح وضعیت حضور و غیاب</h3>
+          <button type="button" class="close-btn" @click="attendanceModalBooking = null">
+            <X :size="16" />
+          </button>
+        </header>
+        <p class="muted-small">
+          {{ attendanceModalBooking.student_name }} — {{ attendanceModalBooking.instructor_name }}
+        </p>
+        <label class="field">
+          <span>وضعیت جدید</span>
+          <select v-model="attendanceForm.attendance" data-test="attendance-select">
+            <option value="present">حاضر</option>
+            <option value="late">با تأخیر</option>
+            <option value="absent">غایب</option>
+            <option value="excused">غیبت موجه</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>دلیل اصلاح (اجباری و ثبت در Audit Log)</span>
+          <textarea v-model="attendanceForm.reason" required minlength="3" rows="3" data-test="attendance-reason" />
+        </label>
+        <div class="modal-actions">
+          <button type="button" class="action" @click="attendanceModalBooking = null">انصراف</button>
+          <button type="submit" class="action approve" :disabled="bookingBusy" data-test="attendance-submit">
+            ثبت اصلاحیه
+          </button>
+        </div>
+      </form>
+    </div>
+
+    <!-- Admin Cancel Booking Modal -->
+    <div v-if="cancelModalBooking" class="modal-backdrop" role="dialog" aria-modal="true" data-test="admin-cancel-modal">
+      <form class="modal-card" @submit.prevent="submitAdminCancel">
+        <header class="modal-head">
+          <h3>لغو جلسه توسط مدیر</h3>
+          <button type="button" class="close-btn" @click="cancelModalBooking = null">
+            <X :size="16" />
+          </button>
+        </header>
+        <label class="field">
+          <span>دلیل لغو (به زبان‌آموز و مدرس ارسال می‌شود)</span>
+          <textarea v-model="cancelReason" required minlength="3" rows="3" data-test="admin-cancel-reason" />
+        </label>
+        <div class="modal-actions">
+          <button type="button" class="action" @click="cancelModalBooking = null">انصراف</button>
+          <button type="submit" class="action danger" :disabled="bookingBusy" data-test="admin-cancel-submit">
+            تأیید لغو جلسه
+          </button>
+        </div>
+      </form>
+    </div>
+
+    <!-- Booking History Modal -->
+    <div v-if="historyModalBooking" class="modal-backdrop" role="dialog" aria-modal="true" data-test="booking-history-modal">
+      <div class="modal-card">
+        <header class="modal-head">
+          <h3>تاریخچه تغییرات جلسه</h3>
+          <button type="button" class="close-btn" @click="historyModalBooking = null">
+            <X :size="16" />
+          </button>
+        </header>
+        <p v-if="!historyModalBooking.history.length" class="muted-small">تغییری ثبت نشده است.</p>
+        <ul v-else class="history-ul">
+          <li v-for="entry in historyModalBooking.history" :key="entry.id">
+            <strong>{{ entry.action }}</strong>: {{ entry.previous_value }} -> {{ entry.new_value }}
+            <div class="muted-small">{{ entry.actor_email }} | {{ entry.reason }}</div>
+          </li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- Review Moderation Modal -->
+    <div v-if="moderatingReview" class="modal-backdrop" role="dialog" aria-modal="true" data-test="review-moderate-modal">
+      <form class="modal-card" @submit.prevent="submitReviewModeration">
+        <header class="modal-head">
+          <h3>ثبت تصمیم بازبینی نظر</h3>
+          <button type="button" class="close-btn" @click="moderatingReview = null">
+            <X :size="16" />
+          </button>
+        </header>
+        <label class="field">
+          <span>وضعیت</span>
+          <select v-model="moderationForm.moderation_status" data-test="moderate-status-select">
+            <option value="published">منتشر شده (published)</option>
+            <option value="hidden">مخفی (hidden)</option>
+            <option value="rejected">رد شده (rejected)</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>توضیح تصمیم (در گزارش ممیزی ثبت می‌شود)</span>
+          <textarea v-model="moderationForm.reason" required minlength="2" rows="3" data-test="moderate-reason" />
+        </label>
+        <div class="modal-actions">
+          <button type="button" class="action" @click="moderatingReview = null">انصراف</button>
+          <button type="submit" class="action approve" :disabled="reviewBusy" data-test="moderate-submit">
+            ثبت تصمیم
+          </button>
+        </div>
+      </form>
+    </div>
   </section>
 </template>
 
@@ -177,7 +726,7 @@ onMounted(load)
 .metric-icon {
   position: absolute;
   top: 22px;
-  left: 24px;
+  inset-inline-end: 24px;
   display: grid;
   place-items: center;
   width: 38px;
@@ -188,7 +737,7 @@ onMounted(load)
 }
 
 .metric-label {
-  padding-left: 48px;
+  padding-inline-end: 48px;
   color: var(--text-muted);
   font-size: var(--font-size-sm);
   font-weight: 600;
@@ -222,10 +771,345 @@ onMounted(load)
   line-height: 1.9;
 }
 
-@media (max-width: 600px) {
-  .page-header {
-    align-items: flex-start;
-    flex-direction: column;
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 22px 24px;
+  background: var(--card-bg);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+}
+
+.oversight-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 12px;
+}
+
+.tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.tab-active {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: #fff;
+}
+
+.subbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.select-control {
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--font-size-xs);
+}
+
+.muted-prompt {
+  margin: 0;
+  padding: 20px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+}
+
+.muted-small {
+  margin: 4px 0 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+}
+
+.table-scroll {
+  overflow-x: auto;
+}
+
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: right;
+}
+
+.data-table th,
+.data-table td {
+  padding: 12px 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
+}
+
+.data-table th {
+  color: var(--text-muted);
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.att-badge {
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--bg);
+  font-weight: 700;
+}
+
+.dispute-note {
+  margin-top: 4px;
+  color: #b45309;
+  font-size: 11px;
+  white-space: normal;
+}
+
+.row-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.action {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.approve {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: #fff;
+}
+
+.danger {
+  border-color: rgba(185, 28, 28, 0.45);
+  color: var(--error);
+}
+
+.review-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.review-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+
+.review-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.rating-pill {
+  margin-inline-start: 8px;
+  color: #b45309;
+  font-weight: 700;
+}
+
+.mod-chip {
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.mod-published {
+  background: rgba(22, 163, 74, 0.14);
+  color: var(--success);
+}
+
+.mod-hidden {
+  background: rgba(217, 119, 6, 0.14);
+  color: #b45309;
+}
+
+.mod-rejected {
+  background: rgba(185, 28, 28, 0.12);
+  color: var(--error);
+}
+
+.review-comment {
+  margin: 0;
+  font-size: var(--font-size-sm);
+}
+
+.summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 12px;
+}
+
+.summary-box {
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+
+.summary-box span {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+}
+
+.summary-box strong {
+  color: var(--primary);
+  font-size: 1.15rem;
+}
+
+.export-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.export-title {
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+}
+
+.state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 0;
+  padding: 24px 0;
+  color: var(--text-muted);
+}
+
+.state-error {
+  color: var(--error);
+}
+
+.spin {
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
   }
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(15, 23, 42, 0.45);
+}
+
+.modal-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(460px, 100%);
+  padding: 22px;
+  border-radius: var(--radius-lg);
+  background: var(--card-bg);
+}
+
+.modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 10px;
+}
+
+.modal-head h3 {
+  margin: 0;
+  color: var(--primary);
+}
+
+.close-btn {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: transparent;
+  cursor: pointer;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+}
+
+.field select,
+.field textarea {
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--font-size-sm);
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.history-ul {
+  margin: 0;
+  padding-inline-start: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: var(--font-size-xs);
 }
 </style>

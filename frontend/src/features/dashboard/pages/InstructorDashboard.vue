@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
+  ArrowUpRight,
   Award,
   BookOpenCheck,
   CalendarCheck,
@@ -11,9 +12,12 @@ import {
   Circle,
   ClipboardCheck,
   ClipboardX,
+  Clock,
   Eye,
   ShieldAlert,
+  Sparkles,
   Star,
+  TrendingUp,
   Users,
   Wallet,
 } from 'lucide-vue-next'
@@ -23,41 +27,13 @@ import { formatDate, formatNumber } from '../../../i18n/format'
 import { resolveMediaUrl } from '../../../shared/api/media'
 import { fetchInstructorStats, type InstructorStats } from '../api/stats'
 import ProfileCompletionBanner from '../components/ProfileCompletionBanner.vue'
+import SaasChart from '../components/SaasChart.vue'
 
 const auth = useAuthStore()
 const { t, locale } = useI18n()
 
 const stats = ref<InstructorStats | null>(null)
 const loadError = ref('')
-
-const cards = computed(() => {
-  const value = (count: number | undefined) =>
-    count === undefined ? '—' : formatNumber(count, locale.value)
-
-  return [
-    {
-      key: 'today' as const,
-      title: t('dashboard.instructor.cards.today'),
-      value: value(stats.value?.today_classes),
-      hint: t('dashboard.instructor.cards.todayHint'),
-      icon: CalendarCheck,
-    },
-    {
-      key: 'grading' as const,
-      title: t('dashboard.instructor.cards.grading'),
-      value: value(stats.value?.pending_grading),
-      hint: t('dashboard.instructor.cards.gradingHint'),
-      icon: ClipboardCheck,
-    },
-    {
-      key: 'students' as const,
-      title: t('dashboard.instructor.cards.students'),
-      value: value(stats.value?.total_students),
-      hint: t('dashboard.instructor.cards.studentsHint'),
-      icon: Users,
-    },
-  ]
-})
 
 const isApproved = computed(() => auth.user?.is_approved !== false)
 
@@ -69,9 +45,141 @@ const displayName = computed(() => {
   return email ? email.split('@')[0] : '—'
 })
 
+const avatarSrc = computed(() => resolveMediaUrl(auth.user?.avatar_url))
+const avatarInitial = computed(() => displayName.value.charAt(0).toUpperCase())
+
+const cards = computed(() => {
+  const value = (count: number | undefined) =>
+    count === undefined ? '—' : formatNumber(count, locale.value)
+
+  const hasMonthlyEarnings = stats.value?.monthly_earnings !== undefined
+  const currency = stats.value?.currency || t('common.currency')
+  const thirdCard = hasMonthlyEarnings
+    ? {
+        key: 'earnings' as const,
+        title: t('instructor.dashboard.monthlyEarningsCard'),
+        value: `${formatNumber(stats.value?.monthly_earnings ?? 0, locale.value)} ${currency}`,
+        hint: t('instructor.dashboard.monthlyEarningsHint'),
+        trend: t('student.dashboard.trendActive'),
+        tone: 'indigo' as const,
+        icon: Wallet,
+      }
+    : {
+        key: 'students' as const,
+        title: t('dashboard.instructor.cards.students'),
+        value: value(stats.value?.total_students),
+        hint: t('dashboard.instructor.cards.studentsHint'),
+        trend: t('student.dashboard.trendActive'),
+        tone: 'indigo' as const,
+        icon: Users,
+      }
+
+  return [
+    {
+      key: 'today' as const,
+      title: t('dashboard.instructor.cards.today'),
+      value: value(stats.value?.today_classes),
+      hint: t('dashboard.instructor.cards.todayHint'),
+      trend: t('student.dashboard.trendActive'),
+      tone: 'emerald' as const,
+      icon: CalendarCheck,
+    },
+    {
+      key: 'grading' as const,
+      title: t('dashboard.instructor.cards.grading'),
+      value: value(stats.value?.pending_grading),
+      hint: t('dashboard.instructor.cards.gradingHint'),
+      trend: t('student.dashboard.trendPending'),
+      tone: 'amber' as const,
+      icon: ClipboardCheck,
+    },
+    thirdCard,
+  ]
+})
+
+const heroMetrics = computed(() => {
+  const rating = stats.value?.average_rating
+  const hoursTaught =
+    stats.value?.hours_taught ?? (stats.value?.completed_classes ?? 0)
+  return [
+    {
+      key: 'students',
+      label: t('instructor.dashboard.heroTotalStudents'),
+      value:
+        stats.value?.total_students !== undefined
+          ? formatNumber(stats.value.total_students, locale.value)
+          : '—',
+      icon: Users,
+    },
+    {
+      key: 'rating',
+      label: t('instructor.dashboard.heroRating'),
+      value:
+        rating != null
+          ? `${formatNumber(rating, locale.value)} / ${formatNumber(5, locale.value)}`
+          : t('instructors.profile.noRating'),
+      icon: Star,
+    },
+    {
+      key: 'hours',
+      label: t('instructor.dashboard.heroHoursTaught'),
+      value: `${formatNumber(hoursTaught, locale.value)} ${t('instructor.dashboard.hoursUnit')}`,
+      icon: Clock,
+    },
+  ]
+})
+
 const upcomingBookings = computed(() => stats.value?.upcoming_bookings ?? [])
 const pendingHomeworkList = computed(() => stats.value?.pending_homework_list ?? [])
 const recentReviews = computed(() => stats.value?.recent_reviews ?? [])
+
+const dailyClassesSeries = computed(() => {
+  const raw = stats.value?.daily_classes_7d
+  if (raw && raw.length > 0) return raw
+  const days: Array<{ date: string; count: number }> = []
+  for (let offset = 6; offset >= 0; offset -= 1) {
+    days.push({
+      date: new Date(Date.now() - offset * 86400000).toISOString().slice(0, 10),
+      count: 0,
+    })
+  }
+  return days
+})
+
+const barChartData = computed(() => ({
+  labels: dailyClassesSeries.value.map((day) =>
+    formatDate(day.date, locale.value, { weekday: 'short' }),
+  ),
+  datasets: [
+    {
+      label: t('instructor.dashboard.classesChartDataset'),
+      data: dailyClassesSeries.value.map((day) => day.count),
+      backgroundColor: '#1f6f5c',
+      hoverBackgroundColor: '#2f8f76',
+      borderRadius: 8,
+      borderSkipped: false as const,
+      maxBarThickness: 32,
+    },
+  ],
+}))
+
+const barChartOptions = computed(() => ({
+  responsive: true,
+  maintainAspectRatio: false,
+  plugins: {
+    legend: { display: false },
+  },
+  scales: {
+    y: {
+      beginAtZero: true,
+      ticks: { precision: 0 },
+      grid: { color: 'rgba(148, 163, 184, 0.18)' },
+    },
+    x: {
+      grid: { display: false },
+    },
+  },
+}))
 
 const checklistItems = computed(() => {
   const c = stats.value?.approval_checklist
@@ -108,6 +216,62 @@ const checklistItems = computed(() => {
 const showOnboardingGrid = computed(
   () => !isApproved.value || checklistItems.value.some((item) => !item.done),
 )
+
+const pendingActions = computed(() => {
+  const items: Array<{
+    key: string
+    label: string
+    cta: string
+    to: { name: string; query?: Record<string, string> }
+    tone: 'amber' | 'emerald' | 'indigo'
+    icon: typeof ClipboardCheck
+  }> = []
+
+  const pendingGradingCount = stats.value?.pending_grading ?? 0
+  if (pendingGradingCount > 0) {
+    items.push({
+      key: 'grade',
+      label: t('instructor.dashboard.actionGrade', { count: formatNumber(pendingGradingCount, locale.value) }),
+      cta: t('instructor.dashboard.actionGradeCta'),
+      to: { name: 'dashboard-homework-new' },
+      tone: 'amber',
+      icon: BookOpenCheck,
+    })
+  }
+
+  if (upcomingBookings.value.length > 0) {
+    items.push({
+      key: 'bookings',
+      label: t('instructor.dashboard.actionBookings', { count: formatNumber(upcomingBookings.value.length, locale.value) }),
+      cta: t('instructor.dashboard.actionBookingsCta'),
+      to: { name: 'dashboard-classes' },
+      tone: 'emerald',
+      icon: CalendarClock,
+    })
+  }
+
+  if (checklistItems.value.some((step) => !step.done)) {
+    items.push({
+      key: 'profile',
+      label: t('instructor.dashboard.actionProfile'),
+      cta: t('instructor.dashboard.actionProfileCta'),
+      to: { name: 'profile' },
+      tone: 'indigo',
+      icon: Sparkles,
+    })
+  }
+
+  items.push({
+    key: 'evaluate',
+    label: t('instructor.dashboard.actionEvaluate'),
+    cta: t('instructor.dashboard.actionEvaluateCta'),
+    to: { name: 'dashboard-evaluations' },
+    tone: 'emerald',
+    icon: ClipboardCheck,
+  })
+
+  return items
+})
 
 function formatSessionTime(iso: string): string {
   const dt = new Date(iso)
@@ -150,25 +314,44 @@ onMounted(load)
       </div>
     </div>
 
-    <header class="welcome">
-      <div>
-        <p class="eyebrow">{{ t('dashboard.instructor.eyebrow') }}</p>
-        <h2>{{ t('dashboard.welcome', { name: displayName }) }}</h2>
-        <p class="subtitle">{{ t('dashboard.instructor.subtitle') }}</p>
+    <header class="hero-card" data-test="instructor-hero">
+      <div class="hero-top">
+        <div class="hero-identity">
+          <span class="hero-avatar">
+            <img v-if="avatarSrc" :src="avatarSrc" :alt="displayName" />
+            <template v-else>{{ avatarInitial }}</template>
+          </span>
+          <div>
+            <p class="eyebrow">{{ t('dashboard.instructor.eyebrow') }}</p>
+            <h2>{{ t('dashboard.welcome', { name: displayName }) }}</h2>
+            <p class="subtitle">{{ t('dashboard.instructor.subtitle') }}</p>
+          </div>
+        </div>
+        <div class="welcome-actions">
+          <RouterLink
+            :to="{ name: 'dashboard-classes', query: { tab: 'availability' } }"
+            class="action-btn secondary"
+          >
+            <CalendarClock :size="16" />
+            {{ t('instructor.dashboard.manageAvailability') }}
+          </RouterLink>
+          <RouterLink :to="{ name: 'dashboard-homework-new' }" class="action-btn primary">
+            <BookOpenCheck :size="16" />
+            {{ t('instructor.dashboard.openGradingInbox') }}
+          </RouterLink>
+        </div>
       </div>
-      <div class="welcome-actions">
-        <RouterLink
-          :to="{ name: 'dashboard-classes', query: { tab: 'availability' } }"
-          class="action-btn secondary"
-        >
-          <CalendarClock :size="16" />
-          {{ t('instructor.dashboard.manageAvailability') }}
-        </RouterLink>
-        <RouterLink :to="{ name: 'dashboard-homework-new' }" class="action-btn primary">
-          <BookOpenCheck :size="16" />
-          {{ t('instructor.dashboard.openGradingInbox') }}
-        </RouterLink>
-        <span class="role-chip">{{ t('roles.instructor') }}</span>
+
+      <div class="hero-metrics" data-test="instructor-hero-metrics">
+        <div v-for="metric in heroMetrics" :key="metric.key" class="hero-metric">
+          <span class="hero-metric-icon" aria-hidden="true">
+            <component :is="metric.icon" :size="17" />
+          </span>
+          <div class="hero-metric-copy">
+            <span>{{ metric.label }}</span>
+            <strong class="tabular">{{ metric.value }}</strong>
+          </div>
+        </div>
       </div>
     </header>
 
@@ -183,62 +366,59 @@ onMounted(load)
         class="stat-card"
         data-test="instructor-stat"
       >
-        <span class="stat-icon" aria-hidden="true">
-          <component :is="card.icon" :size="19" :stroke-width="1.9" />
-        </span>
+        <div class="stat-head">
+          <span class="stat-icon" :class="`tone-${card.tone}`" aria-hidden="true">
+            <component :is="card.icon" :size="20" :stroke-width="2" />
+          </span>
+          <span class="stat-trend">
+            <TrendingUp :size="13" aria-hidden="true" />
+            {{ card.trend }}
+          </span>
+        </div>
         <span class="stat-label">{{ card.title }}</span>
-        <strong class="stat-value" data-test="stat-value">{{ card.value }}</strong>
+        <strong class="stat-value tabular" data-test="stat-value">{{ card.value }}</strong>
         <span class="stat-hint">{{ card.hint }}</span>
       </article>
     </div>
 
-    <!-- Secondary Operational Strip (no data-test="stat-value" to preserve KPI test count) -->
-    <div v-if="stats && stats.net_earnings !== undefined" class="insight-strip">
-      <article class="insight-card">
-        <div class="insight-head">
-          <Star :size="16" class="insight-ico" />
-          <span>{{ t('instructor.dashboard.ratingSummary') }}</span>
+    <div class="analytics-grid">
+      <section class="panel chart-panel" data-test="classes-bar-chart">
+        <header class="panel-header">
+          <div>
+            <h3>{{ t('instructor.dashboard.classesChartTitle') }}</h3>
+            <p>{{ t('instructor.dashboard.classesChartSubtitle') }}</p>
+          </div>
+          <span class="summary-chip tabular">
+            {{ formatNumber(stats?.completed_classes ?? 0, locale) }} {{ t('instructor.classes.tabs.completed') }}
+          </span>
+        </header>
+        <div class="chart-canvas-wrap">
+          <SaasChart type="bar" :data="barChartData" :options="barChartOptions" />
         </div>
-        <strong class="insight-val">
-          {{
-            stats.average_rating != null
-              ? `${formatNumber(stats.average_rating, locale)} / ${formatNumber(5, locale)}`
-              : t('instructors.profile.noRating')
-          }}
-        </strong>
-        <span class="insight-sub">
-          {{ t('instructor.dashboard.reviewsCount', { count: formatNumber(stats.review_count ?? 0, locale) }) }}
-        </span>
-      </article>
+      </section>
 
-      <article class="insight-card">
-        <div class="insight-head">
-          <Wallet :size="16" class="insight-ico" />
-          <span>{{ t('instructor.dashboard.netEarnings') }}</span>
-        </div>
-        <strong class="insight-val">
-          {{ formatNumber(stats.net_earnings ?? 0, locale) }} {{ stats.currency || t('common.currency') }}
-        </strong>
-        <span class="insight-sub">
-          {{ t('instructor.dashboard.earningsHint', { rate: formatNumber(stats.commission_rate ?? 10, locale) }) }}
-        </span>
-      </article>
+      <section class="panel action-center-panel" data-test="instructor-action-center">
+        <header class="panel-header">
+          <div>
+            <h3>{{ t('instructor.dashboard.pendingActionsTitle') }}</h3>
+            <p>{{ t('instructor.dashboard.pendingActionsSubtitle') }}</p>
+          </div>
+        </header>
 
-      <article class="insight-card">
-        <div class="insight-head">
-          <CalendarCheck :size="16" class="insight-ico" />
-          <span>{{ t('instructor.dashboard.openSlots') }}</span>
-        </div>
-        <strong class="insight-val">
-          {{ formatNumber(stats.open_slots_count ?? 0, locale) }}
-        </strong>
-        <RouterLink
-          :to="{ name: 'dashboard-classes', query: { tab: 'availability' } }"
-          class="insight-link"
-        >
-          {{ t('instructor.dashboard.manageAvailability') }}
-        </RouterLink>
-      </article>
+        <ul v-if="pendingActions.length > 0" class="pending-actions-list">
+          <li v-for="action in pendingActions" :key="action.key" class="pending-action-row">
+            <span class="pending-icon" :class="`tone-${action.tone}`" aria-hidden="true">
+              <component :is="action.icon" :size="17" />
+            </span>
+            <span class="pending-label">{{ action.label }}</span>
+            <RouterLink :to="action.to" class="pending-cta">
+              {{ action.cta }}
+              <ArrowUpRight :size="14" />
+            </RouterLink>
+          </li>
+        </ul>
+        <p v-else class="empty-inline">{{ t('instructor.dashboard.actionsEmpty') }}</p>
+      </section>
     </div>
 
     <!-- Onboarding Checklist & Live Student Card Preview -->
@@ -250,7 +430,12 @@ onMounted(load)
           </div>
         </header>
         <ul class="checklist">
-          <li v-for="step in checklistItems" :key="step.key" class="checklist-row" :class="{ 'is-done': step.done }">
+          <li
+            v-for="step in checklistItems"
+            :key="step.key"
+            class="checklist-row"
+            :class="{ 'is-done': step.done }"
+          >
             <CheckCircle2 v-if="step.done" :size="18" class="step-done" />
             <Circle v-else :size="18" class="step-todo" />
             <RouterLink :to="step.to" class="step-link">{{ step.label }}</RouterLink>
@@ -269,8 +454,8 @@ onMounted(load)
         <div class="preview-card">
           <div class="preview-top">
             <span class="preview-avatar">
-              <img v-if="auth.user?.avatar_url" :src="resolveMediaUrl(auth.user.avatar_url)" :alt="displayName" />
-              <span v-else>{{ displayName.charAt(0) }}</span>
+              <img v-if="avatarSrc" :src="avatarSrc" :alt="displayName" />
+              <span v-else>{{ avatarInitial }}</span>
             </span>
             <div>
               <strong>{{ displayName }}</strong>
@@ -282,7 +467,7 @@ onMounted(load)
                 }}
               </p>
             </div>
-            <span class="preview-rate">
+            <span class="preview-rate tabular">
               {{
                 (auth.user?.hourly_rate ?? 0) > 0
                   ? `${formatNumber(auth.user?.hourly_rate ?? 0, locale)} ${t('common.perHour')}`
@@ -329,7 +514,7 @@ onMounted(load)
               <span v-if="booking.is_trial" class="trial-badge">{{ t('instructor.dashboard.trialTag') }}</span>
               <span class="level-badge">{{ t(`profile.levels.${booking.student_level || 'beginner'}`) }}</span>
             </div>
-            <span class="booking-time">{{ formatSessionTime(booking.start_at) }}</span>
+            <span class="booking-time tabular">{{ formatSessionTime(booking.start_at) }}</span>
             <p v-if="booking.note" class="booking-note">{{ booking.note }}</p>
           </div>
           <RouterLink :to="{ name: 'dashboard-classes' }" class="mini-cta">
@@ -386,13 +571,13 @@ onMounted(load)
           <li v-for="rev in recentReviews" :key="rev.id" class="review-row">
             <div class="review-top">
               <strong>{{ rev.student_name }}</strong>
-              <span class="rating-pill">
+              <span class="rating-pill tabular">
                 <Star :size="13" />
                 {{ formatNumber(rev.rating, locale) }} / {{ formatNumber(5, locale) }}
               </span>
             </div>
             <p class="review-comment">{{ rev.comment }}</p>
-            <span class="compact-sub">{{ formatDate(rev.created_at, locale) }}</span>
+            <span class="compact-sub tabular">{{ formatDate(rev.created_at, locale) }}</span>
           </li>
         </ul>
         <p v-else class="empty-inline">{{ t('instructor.dashboard.recentReviewsEmpty') }}</p>
@@ -405,19 +590,81 @@ onMounted(load)
 .dashboard-page {
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: 22px;
 }
 
-.welcome {
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.hero-card {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 26px 28px;
+  border: 1px solid rgba(31, 111, 92, 0.14);
+  border-radius: var(--radius-lg);
+  background:
+    radial-gradient(circle at top left, rgba(31, 111, 92, 0.08), transparent 45%),
+    linear-gradient(135deg, rgba(255, 255, 255, 0.96) 0%, rgba(240, 253, 249, 0.9) 100%);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(10px);
+}
+
+.hero-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 20px;
-  padding: 24px 28px;
-  background: var(--card-bg);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow);
+  gap: 18px;
+}
+
+.hero-identity {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+
+.hero-avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 60px;
+  height: 60px;
+  overflow: hidden;
+  border: 2px solid rgba(31, 111, 92, 0.25);
+  border-radius: 16px;
+  background: linear-gradient(135deg, var(--primary), var(--primary-hover));
+  color: #fff;
+  font-size: 1.35rem;
+  font-weight: 700;
+}
+
+.hero-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.eyebrow {
+  margin: 0 0 4px;
+  color: var(--primary);
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+}
+
+.hero-card h2 {
+  margin: 0;
+  color: var(--text);
+  font-size: 1.35rem;
+  font-weight: 700;
+}
+
+.subtitle {
+  margin: 4px 0 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
 }
 
 .welcome-actions {
@@ -431,11 +678,16 @@ onMounted(load)
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  padding: 9px 16px;
-  border-radius: var(--radius);
+  padding: 10px 16px;
+  border-radius: 12px;
   font-size: var(--font-size-xs);
   font-weight: 700;
   text-decoration: none;
+  white-space: nowrap;
+  transition:
+    background 0.18s ease,
+    transform 0.18s ease,
+    border-color 0.18s ease;
 }
 
 .action-btn.primary {
@@ -446,12 +698,64 @@ onMounted(load)
 .action-btn.primary:hover {
   background: var(--primary-hover);
   color: #fff;
+  transform: translateY(-1px);
 }
 
 .action-btn.secondary {
   border: 1px solid var(--border);
-  background: var(--bg);
+  background: var(--card-bg);
   color: var(--primary);
+}
+
+.action-btn.secondary:hover {
+  border-color: var(--primary);
+  background: var(--primary-light);
+}
+
+.hero-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.hero-metric {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.88);
+}
+
+.hero-metric-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: var(--primary-light);
+  color: var(--primary);
+}
+
+.hero-metric-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.hero-metric-copy span {
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+}
+
+.hero-metric-copy strong {
+  color: var(--text);
+  font-size: 1rem;
+  font-weight: 700;
 }
 
 .approval-banner {
@@ -461,7 +765,7 @@ onMounted(load)
   padding: 16px 20px;
   border: 1px solid #fcd34d;
   border-radius: var(--radius-lg);
-  background: #fef3c7;
+  background: #fffbeb;
   color: #92400e;
 }
 
@@ -487,40 +791,12 @@ onMounted(load)
   color: var(--error);
 }
 
-.eyebrow {
-  margin: 0 0 4px;
-  color: var(--text-muted);
-  font-size: var(--font-size-xs);
-}
-
-.welcome h2 {
-  margin: 0;
-  color: var(--primary);
-  font-size: var(--font-size-title);
-}
-
-.subtitle {
-  margin: 6px 0 0;
-  color: var(--text-muted);
-  font-size: var(--font-size-sm);
-}
-
-.role-chip {
-  padding: 6px 14px;
-  border-radius: 999px;
-  background: var(--primary-light);
-  color: var(--primary);
-  font-size: var(--font-size-sm);
-  font-weight: 600;
-  white-space: nowrap;
-}
-
 .banner {
   margin: 0;
   padding: 12px 18px;
   border: 1px solid var(--error);
   border-radius: var(--radius);
-  background: rgba(185, 28, 28, 0.08);
+  background: rgba(220, 38, 38, 0.08);
   color: var(--error);
   font-size: var(--font-size-sm);
   font-weight: 600;
@@ -528,121 +804,110 @@ onMounted(load)
 
 .stat-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-  gap: 20px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
 }
 
 .stat-card {
-  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  min-height: 148px;
-  padding: 26px 26px 22px;
-  border: 1px solid rgba(31, 111, 92, 0.08);
+  gap: 10px;
+  padding: 22px 24px;
+  border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  background: linear-gradient(135deg, var(--card-bg) 0%, var(--primary-light) 160%);
-  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.05);
+  background: var(--card-bg);
+  box-shadow: var(--shadow);
+  transition:
+    transform 0.18s ease,
+    box-shadow 0.18s ease,
+    border-color 0.18s ease;
+}
+
+.stat-card:hover {
+  transform: translateY(-3px);
+  border-color: rgba(31, 111, 92, 0.35);
+  box-shadow: var(--shadow-hover);
+}
+
+.stat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
 }
 
 .stat-icon {
-  position: absolute;
-  top: 22px;
-  left: 24px;
   display: grid;
   place-items: center;
-  width: 38px;
-  height: 38px;
+  width: 44px;
+  height: 44px;
   border-radius: 12px;
-  background: var(--primary);
-  color: #fff;
 }
 
-html[dir='ltr'] .stat-icon {
-  left: auto;
-  right: 24px;
+.tone-emerald {
+  background: #ecfdf5;
+  color: #059669;
 }
 
-.stat-label {
-  padding-left: 48px;
+.tone-amber {
+  background: #fffbeb;
+  color: #d97706;
+}
+
+.tone-indigo {
+  background: #eef2ff;
+  color: #4f46e5;
+}
+
+.stat-trend {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   color: var(--text-muted);
-  font-size: var(--font-size-sm);
+  font-size: 11px;
   font-weight: 600;
 }
 
-html[dir='ltr'] .stat-label {
-  padding-left: 0;
-  padding-right: 48px;
+.stat-label {
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
 }
 
 .stat-value {
-  color: var(--primary);
-  font-size: var(--font-size-title);
-  line-height: 1.1;
+  color: var(--text);
+  font-size: 1.9rem;
+  font-weight: 700;
+  line-height: 1.15;
 }
 
 .stat-hint {
   margin-top: auto;
+  padding-top: 6px;
+  border-top: 1px solid var(--bg-muted);
   color: var(--text-muted);
   font-size: var(--font-size-xs);
 }
 
-.insight-strip {
+.analytics-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 16px;
-}
-
-.insight-card {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 18px 20px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--card-bg);
-}
-
-.insight-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--text-muted);
-  font-size: var(--font-size-xs);
-  font-weight: 600;
-}
-
-.insight-ico {
-  color: var(--primary);
-}
-
-.insight-val {
-  color: var(--text);
-  font-size: var(--font-size-body);
-  font-weight: 700;
-}
-
-.insight-sub {
-  color: var(--text-muted);
-  font-size: var(--font-size-xs);
-}
-
-.insight-link {
-  color: var(--primary);
-  font-size: var(--font-size-xs);
-  font-weight: 700;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 20px;
 }
 
 .dual-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 20px;
 }
 
 .panel {
-  padding: 24px 26px;
-  background: var(--card-bg);
+  display: flex;
+  flex-direction: column;
+  padding: 22px 24px;
+  border: 1px solid var(--border);
   border-radius: var(--radius-lg);
+  background: var(--card-bg);
   box-shadow: var(--shadow);
 }
 
@@ -650,18 +915,19 @@ html[dir='ltr'] .stat-label {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 16px;
+  gap: 14px;
   margin-bottom: 16px;
 }
 
 .panel-header h3 {
   margin: 0;
-  color: var(--primary);
-  font-size: var(--font-size-body);
+  color: var(--text);
+  font-size: 1rem;
+  font-weight: 700;
 }
 
 .panel-header p {
-  margin: 4px 0 0;
+  margin: 3px 0 0;
   color: var(--text-muted);
   font-size: var(--font-size-xs);
 }
@@ -671,14 +937,87 @@ html[dir='ltr'] .stat-label {
   align-items: center;
   gap: 4px;
   color: var(--primary);
-  font-size: var(--font-size-sm);
-  font-weight: 600;
+  font-size: var(--font-size-xs);
+  font-weight: 700;
   text-decoration: none;
   white-space: nowrap;
 }
 
 .panel-link:hover {
   color: var(--primary-hover);
+}
+
+.summary-chip {
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: var(--primary-light);
+  color: var(--primary);
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.chart-canvas-wrap {
+  position: relative;
+  height: 220px;
+}
+
+.pending-actions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pending-action-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg);
+}
+
+.pending-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+}
+
+.pending-label {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+}
+
+.pending-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding: 6px 12px;
+  border-radius: 10px;
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  color: var(--primary);
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: border-color 0.18s ease, background 0.18s ease;
+}
+
+.pending-cta:hover {
+  border-color: var(--primary);
+  background: var(--primary-light);
 }
 
 .checklist {
@@ -729,7 +1068,7 @@ html[dir='ltr'] .stat-label {
   gap: 10px;
   padding: 16px;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: 12px;
   background: var(--bg);
 }
 
@@ -745,7 +1084,7 @@ html[dir='ltr'] .stat-label {
   place-items: center;
   width: 44px;
   height: 44px;
-  border-radius: 50%;
+  border-radius: 12px;
   background: var(--primary);
   color: #fff;
   font-weight: 700;
@@ -768,7 +1107,7 @@ html[dir='ltr'] .stat-label {
 .preview-rate {
   margin-inline-start: auto;
   padding: 4px 10px;
-  border-radius: 999px;
+  border-radius: 8px;
   background: var(--primary-light);
   color: var(--primary);
   font-size: var(--font-size-xs);
@@ -793,7 +1132,7 @@ html[dir='ltr'] .stat-label {
   align-items: center;
   gap: 4px;
   padding: 3px 9px;
-  border-radius: 999px;
+  border-radius: 8px;
   background: var(--card-bg);
   border: 1px solid var(--border);
   color: var(--primary);
@@ -818,7 +1157,7 @@ html[dir='ltr'] .stat-label {
   gap: 14px;
   padding: 14px 16px;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: 12px;
   background: var(--bg);
 }
 
@@ -837,19 +1176,19 @@ html[dir='ltr'] .stat-label {
 
 .trial-badge {
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: 6px;
   background: #fef3c7;
   color: #92400e;
-  font-size: 0.7rem;
+  font-size: 11px;
   font-weight: 700;
 }
 
 .level-badge {
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: 6px;
   background: var(--primary-light);
   color: var(--primary);
-  font-size: 0.7rem;
+  font-size: 11px;
   font-weight: 600;
 }
 
@@ -868,7 +1207,7 @@ html[dir='ltr'] .stat-label {
 
 .mini-cta {
   padding: 7px 14px;
-  border-radius: var(--radius);
+  border-radius: 10px;
   background: var(--primary);
   color: #fff;
   font-size: var(--font-size-xs);
@@ -884,7 +1223,7 @@ html[dir='ltr'] .stat-label {
 .review-row {
   padding: 12px 14px;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: 12px;
   background: var(--bg);
 }
 
@@ -925,17 +1264,45 @@ html[dir='ltr'] .stat-label {
 
 .empty-inline {
   margin: 0;
-  padding: 16px;
+  padding: 20px 14px;
   border: 1px dashed var(--border);
   border-radius: var(--radius);
   color: var(--text-muted);
   font-size: var(--font-size-xs);
+  text-align: center;
+}
+
+@media (max-width: 1050px) {
+  .analytics-grid,
+  .dual-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 780px) {
+  .stat-grid,
+  .hero-metrics {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 @media (max-width: 600px) {
-  .welcome {
+  .hero-top {
     align-items: flex-start;
     flex-direction: column;
+  }
+
+  .pending-action-row,
+  .booking-row,
+  .compact-row {
+    flex-wrap: wrap;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stat-card,
+  .action-btn {
+    transition: none;
   }
 }
 </style>

@@ -16,13 +16,17 @@ import {
 import { Doughnut, Line } from 'vue-chartjs'
 import {
   Activity,
+  ArrowUpRight,
   BookOpen,
   ChevronLeft,
+  DollarSign,
   GraduationCap,
   LoaderCircle,
   MessagesSquare,
+  Server,
   Settings,
   ShieldCheck,
+  TrendingUp,
   UserCheck,
   Users,
 } from 'lucide-vue-next'
@@ -53,6 +57,8 @@ interface StatCard {
   title: string
   value: string
   hint: string
+  trend: string
+  tone: 'emerald' | 'amber' | 'indigo' | 'rose'
   icon: Component
   to: RouteLocationRaw
   cta: string
@@ -94,6 +100,7 @@ const instructors = ref<User[]>([])
 const instructorsError = ref('')
 
 const trend = ref<RegistrationDay[]>([])
+const trendDays = ref<7 | 30 | 90>(7)
 const trendLoading = ref(true)
 const trendError = ref('')
 
@@ -102,12 +109,44 @@ const todayLabel = computed(() => formatToday(locale.value))
 const formatCount = (value: number | undefined) =>
   value === undefined ? '—' : formatNumber(value, locale.value)
 
+const heroHealthMetrics = computed(() => {
+  const uptimePct = stats.value?.uptime_percent ?? (loadError.value ? 0 : 99.9)
+  const activeUsers = stats.value?.active_users_count ?? stats.value?.total_users
+  const revenue = stats.value?.total_revenue ?? 0
+  const currency = stats.value?.currency || t('common.currency')
+
+  return [
+    {
+      key: 'uptime',
+      label: t('dashboard.admin.heroHealth.uptime'),
+      value: loadError.value
+        ? t('dashboard.admin.health.degraded')
+        : t('dashboard.admin.heroHealth.uptimeValue', { percent: formatNumber(uptimePct, locale.value) }),
+      icon: Server,
+    },
+    {
+      key: 'active-users',
+      label: t('dashboard.admin.heroHealth.activeUsers'),
+      value: formatCount(activeUsers),
+      icon: Users,
+    },
+    {
+      key: 'revenue',
+      label: t('dashboard.admin.heroHealth.revenue'),
+      value: `${formatNumber(revenue, locale.value)} ${currency}`,
+      icon: DollarSign,
+    },
+  ]
+})
+
 const cards = computed<StatCard[]>(() => [
   {
     key: 'users',
     title: t('dashboard.admin.stats.users'),
     value: formatCount(stats.value?.total_users),
     hint: t('dashboard.admin.stats.usersHint'),
+    trend: t('dashboard.admin.trends.users'),
+    tone: 'emerald',
     icon: Users,
     to: { name: 'dashboard-admin-users' },
     cta: t('dashboard.admin.stats.usersCta'),
@@ -118,6 +157,8 @@ const cards = computed<StatCard[]>(() => [
     title: t('dashboard.admin.stats.pending'),
     value: formatCount(stats.value?.pending_instructors),
     hint: t('dashboard.admin.stats.pendingHint'),
+    trend: t('dashboard.admin.trends.pending'),
+    tone: 'amber',
     icon: GraduationCap,
     to: { name: 'dashboard-manage-instructors', query: { status: 'pending' } },
     cta: t('dashboard.admin.stats.pendingCta'),
@@ -128,6 +169,8 @@ const cards = computed<StatCard[]>(() => [
     title: t('dashboard.admin.stats.classes'),
     value: formatCount(stats.value?.active_classes),
     hint: t('dashboard.admin.stats.classesHint'),
+    trend: t('dashboard.admin.trends.classes'),
+    tone: 'indigo',
     icon: BookOpen,
     to: { name: 'dashboard-quality' },
     cta: t('dashboard.admin.stats.classesCta'),
@@ -138,6 +181,8 @@ const cards = computed<StatCard[]>(() => [
     title: t('dashboard.admin.stats.complaints'),
     value: formatCount(stats.value?.open_complaints),
     hint: t('dashboard.admin.stats.complaintsHint'),
+    trend: t('dashboard.admin.trends.complaints'),
+    tone: 'rose',
     icon: MessagesSquare,
     to: { name: 'dashboard-admin-complaints' },
     cta: t('dashboard.admin.stats.complaintsCta'),
@@ -203,10 +248,13 @@ const registrationChartData = computed(() => ({
       label: t('dashboard.admin.charts.registrationLabel'),
       data: registrationValues.value,
       borderColor: '#1f6f5c',
-      backgroundColor: 'rgba(31, 111, 92, 0.16)',
-      pointBackgroundColor: '#1f6f5c',
-      pointRadius: 3,
-      tension: 0.35,
+      backgroundColor: 'rgba(31, 111, 92, 0.14)',
+      pointBackgroundColor: '#ffffff',
+      pointBorderColor: '#1f6f5c',
+      pointBorderWidth: 2,
+      pointRadius: 3.5,
+      borderWidth: 2.5,
+      tension: 0.36,
       fill: true,
     },
   ],
@@ -220,7 +268,7 @@ const registrationChartOptions = computed(() => ({
     y: {
       beginAtZero: true,
       ticks: { precision: 0 },
-      grid: { color: 'rgba(0, 0, 0, 0.06)' },
+      grid: { color: 'rgba(148, 163, 184, 0.18)' },
     },
     x: { grid: { display: false } },
   },
@@ -234,9 +282,9 @@ const ratioChartData = computed(() => ({
   datasets: [
     {
       data: [roleRatio.value.students, roleRatio.value.instructors],
-      backgroundColor: ['#1f6f5c', '#c98a2b'],
+      backgroundColor: ['#1f6f5c', '#d97706'],
       borderWidth: 0,
-      hoverOffset: 4,
+      hoverOffset: 6,
     },
   ],
 }))
@@ -244,7 +292,7 @@ const ratioChartData = computed(() => ({
 const ratioChartOptions = computed(() => ({
   responsive: true,
   maintainAspectRatio: false,
-  cutout: '62%',
+  cutout: '66%',
   plugins: { legend: { position: 'bottom' as const } },
 }))
 
@@ -375,12 +423,13 @@ async function loadInstructors(): Promise<void> {
   }
 }
 
-async function loadTrend(): Promise<void> {
+async function loadTrend(days: 7 | 30 | 90 = 7): Promise<void> {
+  trendDays.value = days
   trendLoading.value = true
   trendError.value = ''
 
   try {
-    const response = await fetchRegistrationTrend()
+    const response = await fetchRegistrationTrend(days)
     trend.value = response.days
   } catch {
     trendError.value = t('errors.registrationTrend')
@@ -400,24 +449,38 @@ onMounted(() => {
 <template>
   <section class="dashboard-page" data-test="admin-dashboard">
     <header class="hero">
-      <div class="hero-main">
-        <span class="hero-avatar" data-test="admin-avatar">
-          <img v-if="avatarUrl" :src="avatarUrl" alt="" />
-          <template v-else>{{ avatarInitial }}</template>
-        </span>
-        <div class="hero-copy">
-          <p class="hero-eyebrow">{{ t('dashboard.admin.eyebrow') }}</p>
-          <h2>{{ t('dashboard.welcome', { name: displayName }) }}</h2>
-          <p class="hero-subtitle">{{ t('dashboard.admin.subtitle') }}</p>
+      <div class="hero-top">
+        <div class="hero-main">
+          <span class="hero-avatar" data-test="admin-avatar">
+            <img v-if="avatarUrl" :src="avatarUrl" alt="" />
+            <template v-else>{{ avatarInitial }}</template>
+          </span>
+          <div class="hero-copy">
+            <p class="hero-eyebrow">{{ t('dashboard.admin.eyebrow') }}</p>
+            <h2>{{ t('dashboard.welcome', { name: displayName }) }}</h2>
+            <p class="hero-subtitle">{{ t('dashboard.admin.subtitle') }}</p>
+          </div>
+        </div>
+
+        <div class="hero-side">
+          <span class="hero-badge">
+            <ShieldCheck :size="15" />
+            {{ t('dashboard.admin.accessBadge') }}
+          </span>
+          <span class="hero-date">{{ todayLabel }}</span>
         </div>
       </div>
 
-      <div class="hero-side">
-        <span class="hero-badge">
-          <ShieldCheck :size="15" />
-          {{ t('dashboard.admin.accessBadge') }}
-        </span>
-        <span class="hero-date">{{ todayLabel }}</span>
+      <div class="hero-health-strip" data-test="admin-hero-health">
+        <div v-for="metric in heroHealthMetrics" :key="metric.key" class="hero-health-item">
+          <span class="hero-health-icon" aria-hidden="true">
+            <component :is="metric.icon" :size="17" />
+          </span>
+          <div class="hero-health-copy">
+            <span>{{ metric.label }}</span>
+            <strong class="tabular">{{ metric.value }}</strong>
+          </div>
+        </div>
       </div>
     </header>
 
@@ -454,15 +517,21 @@ onMounted(() => {
         :class="`stat-${card.key}`"
         :data-test="card.testId"
       >
-        <span class="stat-icon" aria-hidden="true">
-          <component :is="card.icon" :size="20" :stroke-width="1.9" />
-        </span>
+        <div class="stat-head">
+          <span class="stat-icon" :class="`tone-${card.tone}`" aria-hidden="true">
+            <component :is="card.icon" :size="20" :stroke-width="2" />
+          </span>
+          <span class="stat-trend">
+            <TrendingUp :size="13" aria-hidden="true" />
+            {{ card.trend }}
+          </span>
+        </div>
         <span class="stat-label">{{ card.title }}</span>
-        <strong class="stat-value" data-test="stat-value">{{ card.value }}</strong>
+        <strong class="stat-value tabular" data-test="stat-value">{{ card.value }}</strong>
         <span class="stat-hint">{{ card.hint }}</span>
         <span class="stat-cta">
           {{ card.cta }}
-          <ChevronLeft :size="14" />
+          <ArrowUpRight :size="14" />
         </span>
       </RouterLink>
     </div>
@@ -477,6 +546,19 @@ onMounted(() => {
           <div>
             <h3>{{ t('dashboard.admin.charts.registrationsTitle') }}</h3>
             <p>{{ t('dashboard.admin.charts.registrationsSubtitle') }}</p>
+          </div>
+          <div class="range-group" role="group" aria-label="بازه زمانی نمودار">
+            <button
+              v-for="days in ([7, 30, 90] as const)"
+              :key="days"
+              type="button"
+              class="range-btn"
+              :class="{ 'range-active': trendDays === days }"
+              :data-test="`trend-range-${days}`"
+              @click="loadTrend(days)"
+            >
+              {{ days }} روز
+            </button>
           </div>
         </header>
 
@@ -539,7 +621,7 @@ onMounted(() => {
           :data-test="`quick-action-${action.key}`"
         >
           <span class="action-icon" aria-hidden="true">
-            <component :is="action.icon" :size="22" :stroke-width="1.9" />
+            <component :is="action.icon" :size="20" :stroke-width="2" />
           </span>
           <span class="action-body">
             <strong>{{ action.label }}</strong>
@@ -585,6 +667,7 @@ onMounted(() => {
                 <th scope="col">{{ t('dashboard.admin.recent.name') }}</th>
                 <th scope="col">{{ t('dashboard.admin.recent.email') }}</th>
                 <th scope="col">{{ t('dashboard.admin.recent.role') }}</th>
+                <th scope="col">{{ t('dashboard.admin.recentStatus.label') }}</th>
                 <th scope="col">{{ t('dashboard.admin.recent.joined') }}</th>
               </tr>
             </thead>
@@ -605,11 +688,21 @@ onMounted(() => {
                 </td>
                 <td class="row-email">{{ user.email }}</td>
                 <td>
-                  <span class="role-chip" :class="`role-${user.role}`" data-test="recent-role">
+                  <span class="role-tag" :class="`role-${user.role}`" data-test="recent-role">
                     {{ roleLabel(user.role) }}
                   </span>
                 </td>
-                <td class="row-date">{{ joinedLabel(user.created_at) }}</td>
+                <td>
+                  <span class="status-text" :class="user.is_active === false ? 'is-suspended' : 'is-active'">
+                    <span class="status-dot" aria-hidden="true"></span>
+                    {{
+                      user.is_active === false
+                        ? t('dashboard.admin.recentStatus.suspended')
+                        : t('dashboard.admin.recentStatus.active')
+                    }}
+                  </span>
+                </td>
+                <td class="row-date tabular">{{ joinedLabel(user.created_at) }}</td>
               </tr>
             </tbody>
           </table>
@@ -642,7 +735,7 @@ onMounted(() => {
               <span class="timeline-label">{{ activityLabel(item) }}</span>
               <span class="timeline-name">{{ item.name }}</span>
             </div>
-            <span class="timeline-date">{{ joinedLabel(item.date) }}</span>
+            <span class="timeline-date tabular">{{ joinedLabel(item.date) }}</span>
           </li>
         </ol>
       </section>
@@ -669,43 +762,40 @@ onMounted(() => {
 .dashboard-page {
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: 22px;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
 }
 
 .hero {
   position: relative;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 24px;
+  flex-direction: column;
+  gap: 20px;
   overflow: hidden;
-  padding: 30px 34px;
+  padding: 26px 30px;
   border-radius: var(--radius-lg);
   background:
-    radial-gradient(circle at 12% 15%, rgba(255, 255, 255, 0.24), transparent 45%),
-    linear-gradient(125deg, var(--primary) 0%, var(--primary-hover) 65%, #143c33 100%);
-  box-shadow: 0 18px 40px -18px rgba(15, 60, 50, 0.55);
+    radial-gradient(circle at 15% 18%, rgba(255, 255, 255, 0.14), transparent 46%),
+    linear-gradient(125deg, #0f172a 0%, #134e4a 58%, #1f6f5c 100%);
+  box-shadow: 0 18px 36px -14px rgba(15, 23, 42, 0.35);
   color: #fff;
 }
 
-.hero::after {
-  position: absolute;
-  top: -70px;
-  left: -40px;
-  width: 240px;
-  height: 240px;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.08);
-  content: '';
-  pointer-events: none;
+.hero-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
 }
 
 .hero-main {
-  position: relative;
-  z-index: 1;
   display: flex;
   align-items: center;
-  gap: 18px;
+  gap: 16px;
   min-width: 0;
 }
 
@@ -713,14 +803,13 @@ onMounted(() => {
   display: grid;
   flex: none;
   place-items: center;
-  width: 68px;
-  height: 68px;
+  width: 60px;
+  height: 60px;
   overflow: hidden;
-  border: 2px solid rgba(255, 255, 255, 0.55);
-  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.45);
+  border-radius: 16px;
   background: rgba(255, 255, 255, 0.16);
-  box-shadow: 0 8px 20px -10px rgba(0, 0, 0, 0.6);
-  font-size: 1.6rem;
+  font-size: 1.4rem;
   font-weight: 700;
 }
 
@@ -735,41 +824,39 @@ onMounted(() => {
 }
 
 .hero-eyebrow {
-  margin: 0 0 6px;
+  margin: 0 0 4px;
   color: rgba(255, 255, 255, 0.78);
   font-size: var(--font-size-xs);
-  letter-spacing: 0.02em;
+  font-weight: 600;
 }
 
 .hero h2 {
   margin: 0;
   color: #fff;
-  font-size: var(--font-size-title);
+  font-size: 1.35rem;
+  font-weight: 700;
 }
 
 .hero-subtitle {
-  margin: 8px 0 0;
-  color: rgba(255, 255, 255, 0.82);
+  margin: 4px 0 0;
+  color: rgba(255, 255, 255, 0.8);
   font-size: var(--font-size-sm);
 }
 
 .hero-side {
-  position: relative;
-  z-index: 1;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 10px;
-  text-align: left;
+  gap: 8px;
 }
 
 .hero-badge {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 7px 14px;
-  border: 1px solid rgba(255, 255, 255, 0.35);
-  border-radius: 999px;
+  padding: 6px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 10px;
   background: rgba(255, 255, 255, 0.14);
   font-size: var(--font-size-xs);
   font-weight: 700;
@@ -777,9 +864,56 @@ onMounted(() => {
 }
 
 .hero-date {
-  color: rgba(255, 255, 255, 0.8);
+  color: rgba(255, 255, 255, 0.78);
   font-size: var(--font-size-xs);
   white-space: nowrap;
+}
+
+.hero-health-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.hero-health-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 16px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(8px);
+}
+
+.hero-health-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+}
+
+.hero-health-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.hero-health-copy span {
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.hero-health-copy strong {
+  color: #fff;
+  font-size: 1rem;
+  font-weight: 700;
 }
 
 .alert-center {
@@ -787,10 +921,10 @@ onMounted(() => {
   align-items: center;
   gap: 14px;
   padding: 16px 20px;
-  border: 1px solid #f2c14e;
+  border: 1px solid #fcd34d;
   border-radius: var(--radius-lg);
-  background: linear-gradient(120deg, #fff7e3 0%, #fdf1d6 100%);
-  box-shadow: 0 10px 24px -18px rgba(146, 64, 14, 0.55);
+  background: #fffbeb;
+  box-shadow: var(--shadow);
   color: #92400e;
 }
 
@@ -801,7 +935,7 @@ onMounted(() => {
   width: 40px;
   height: 40px;
   border-radius: 12px;
-  background: rgba(180, 83, 9, 0.14);
+  background: rgba(217, 119, 6, 0.16);
   color: #b45309;
 }
 
@@ -828,7 +962,7 @@ onMounted(() => {
   align-items: center;
   gap: 4px;
   padding: 8px 14px;
-  border-radius: var(--radius);
+  border-radius: 10px;
   background: #b45309;
   color: #fff;
   font-size: var(--font-size-xs);
@@ -846,7 +980,7 @@ onMounted(() => {
   padding: 12px 18px;
   border: 1px solid var(--error);
   border-radius: var(--radius);
-  background: rgba(185, 28, 28, 0.08);
+  background: rgba(220, 38, 38, 0.08);
   color: var(--error);
   font-size: var(--font-size-sm);
   font-weight: 600;
@@ -854,63 +988,86 @@ onMounted(() => {
 
 .stat-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-  gap: 20px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 18px;
 }
 
 .stat-card {
-  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  min-height: 190px;
-  padding: 32px 30px 28px;
-  border: 1px solid rgba(31, 111, 92, 0.08);
+  gap: 8px;
+  padding: 20px 22px;
+  border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  background: linear-gradient(150deg, var(--card-bg) 0%, var(--primary-light) 170%);
-  box-shadow: 0 10px 25px -8px rgba(0, 0, 0, 0.08);
+  background: var(--card-bg);
+  box-shadow: var(--shadow);
   transition:
-    transform 0.22s ease,
-    box-shadow 0.22s ease,
-    border-color 0.22s ease;
+    transform 0.18s ease,
+    box-shadow 0.18s ease,
+    border-color 0.18s ease;
 }
 
 .stat-card:hover {
-  border-color: rgba(31, 111, 92, 0.28);
-  box-shadow: 0 22px 40px -18px rgba(31, 111, 92, 0.4);
-  transform: translateY(-4px);
+  border-color: rgba(31, 111, 92, 0.35);
+  box-shadow: var(--shadow-hover);
+  transform: translateY(-3px);
+}
+
+.stat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .stat-icon {
   display: grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
-  border-radius: 14px;
-  background: var(--primary-light);
-  color: var(--primary);
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
 }
 
-.stat-pending .stat-icon {
-  background: rgba(217, 119, 6, 0.14);
-  color: #b45309;
+.tone-emerald {
+  background: #ecfdf5;
+  color: #059669;
 }
 
-.stat-classes .stat-icon {
-  background: rgba(37, 99, 235, 0.12);
-  color: #1d4ed8;
+.tone-amber {
+  background: #fffbeb;
+  color: #d97706;
+}
+
+.tone-indigo {
+  background: #eef2ff;
+  color: #4f46e5;
+}
+
+.tone-rose {
+  background: #fef2f2;
+  color: #dc2626;
+}
+
+.stat-trend {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
 }
 
 .stat-label {
   color: var(--text-muted);
-  font-size: var(--font-size-sm);
+  font-size: var(--font-size-xs);
   font-weight: 600;
 }
 
 .stat-value {
-  color: var(--primary);
-  font-size: 2.4rem;
-  line-height: 1.05;
+  color: var(--text);
+  font-size: 2rem;
+  font-weight: 700;
+  line-height: 1.1;
 }
 
 .stat-hint {
@@ -928,7 +1085,9 @@ onMounted(() => {
 .stat-cta {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--bg-muted);
   color: var(--primary);
   font-size: var(--font-size-xs);
   font-weight: 700;
@@ -971,7 +1130,8 @@ onMounted(() => {
 .panel-head h3 {
   margin: 0;
   color: var(--text);
-  font-size: 1.05rem;
+  font-size: 1rem;
+  font-weight: 700;
 }
 
 .section-head p,
@@ -983,40 +1143,40 @@ onMounted(() => {
 
 .action-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-  gap: 18px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
 }
 
 .action-card {
   display: flex;
   align-items: center;
-  gap: 16px;
-  padding: 24px;
+  gap: 14px;
+  padding: 20px;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--card-bg);
-  box-shadow: 0 6px 18px -12px rgba(0, 0, 0, 0.18);
+  box-shadow: var(--shadow);
   color: inherit;
   text-decoration: none;
   transition:
-    transform 0.22s ease,
-    box-shadow 0.22s ease,
-    border-color 0.22s ease;
+    transform 0.18s ease,
+    box-shadow 0.18s ease,
+    border-color 0.18s ease;
 }
 
 .action-card:hover {
   border-color: var(--primary);
-  box-shadow: 0 20px 36px -20px rgba(31, 111, 92, 0.45);
-  transform: translateY(-3px);
+  box-shadow: var(--shadow-hover);
+  transform: translateY(-2px);
 }
 
 .action-icon {
   display: grid;
   flex: none;
   place-items: center;
-  width: 48px;
-  height: 48px;
-  border-radius: 16px;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
   background: var(--primary-light);
   color: var(--primary);
 }
@@ -1024,7 +1184,7 @@ onMounted(() => {
 .action-body {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
   min-width: 0;
   flex: 1;
 }
@@ -1037,7 +1197,7 @@ onMounted(() => {
 .action-desc {
   color: var(--text-muted);
   font-size: var(--font-size-xs);
-  line-height: 1.6;
+  line-height: 1.5;
 }
 
 .action-chevron {
@@ -1051,13 +1211,14 @@ onMounted(() => {
 
 .content-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
   gap: 20px;
   align-items: start;
 }
 
 .panel {
-  padding: 22px 26px 10px;
+  padding: 22px 24px 12px;
+  border: 1px solid var(--border);
   background: var(--card-bg);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow);
@@ -1067,9 +1228,35 @@ onMounted(() => {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 16px;
-  padding-bottom: 16px;
+  gap: 14px;
+  padding-bottom: 14px;
   border-bottom: 1px solid var(--border);
+}
+
+.range-group {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+}
+
+.range-btn {
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.range-active {
+  background: var(--primary);
+  color: #fff;
 }
 
 .panel-link {
@@ -1133,7 +1320,7 @@ onMounted(() => {
 
 .recent-table th,
 .recent-table td {
-  padding: 14px 10px;
+  padding: 13px 10px;
   border-bottom: 1px solid var(--border);
   font-size: var(--font-size-sm);
   white-space: nowrap;
@@ -1141,7 +1328,12 @@ onMounted(() => {
 
 .recent-table th {
   color: var(--text-muted);
+  font-size: var(--font-size-xs);
   font-weight: 600;
+}
+
+.recent-table tbody tr {
+  transition: background 0.15s ease;
 }
 
 .recent-table tbody tr:last-child td {
@@ -1164,7 +1356,7 @@ onMounted(() => {
   place-items: center;
   width: 32px;
   height: 32px;
-  border-radius: 50%;
+  border-radius: 10px;
   background: var(--primary-light);
   color: var(--primary);
   font-size: var(--font-size-xs);
@@ -1178,6 +1370,7 @@ onMounted(() => {
 
 .row-name {
   font-weight: 600;
+  color: var(--text);
 }
 
 .row-email,
@@ -1185,9 +1378,9 @@ onMounted(() => {
   color: var(--text-muted);
 }
 
-.role-chip {
-  padding: 4px 11px;
-  border-radius: 999px;
+.role-tag {
+  padding: 3px 9px;
+  border-radius: 7px;
   background: var(--primary-light);
   color: var(--primary);
   font-size: var(--font-size-xs);
@@ -1195,13 +1388,36 @@ onMounted(() => {
 }
 
 .role-instructor {
-  background: rgba(37, 99, 235, 0.12);
-  color: #1d4ed8;
+  background: #eef2ff;
+  color: #4f46e5;
 }
 
 .role-admin {
-  background: rgba(217, 119, 6, 0.14);
+  background: #fffbeb;
   color: #b45309;
+}
+
+.status-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+}
+
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.status-text.is-active {
+  color: var(--success);
+}
+
+.status-text.is-suspended {
+  color: var(--error);
 }
 
 .timeline {
@@ -1245,8 +1461,8 @@ onMounted(() => {
 }
 
 .dot-approved {
-  background: #c98a2b;
-  box-shadow: 0 0 0 4px rgba(217, 119, 6, 0.16);
+  background: #d97706;
+  box-shadow: 0 0 0 4px #fef3c7;
 }
 
 .timeline-copy {
@@ -1315,18 +1531,33 @@ onMounted(() => {
   color: var(--error);
 }
 
-@media (max-width: 1100px) {
+@media (max-width: 1150px) {
+  .stat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .chart-grid,
-  .content-grid {
+  .content-grid,
+  .action-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }
 
-@media (max-width: 820px) {
+@media (max-width: 780px) {
+  .hero-health-strip,
+  .stat-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 600px) {
   .hero {
+    padding: 20px;
+  }
+
+  .hero-top {
     align-items: flex-start;
     flex-direction: column;
-    padding: 24px;
   }
 
   .hero-side {
@@ -1336,6 +1567,13 @@ onMounted(() => {
   .alert-center {
     align-items: flex-start;
     flex-wrap: wrap;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stat-card,
+  .action-card {
+    transition: none;
   }
 }
 </style>

@@ -497,7 +497,8 @@ onBeforeUnmount(() => {
 <style scoped>
 .dashboard-layout {
   min-height: 100vh;
-  background: var(--bg);
+  background: radial-gradient(circle at top left, rgba(31, 111, 92, 0.04), transparent 36%),
+    linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%);
 }
 
 .sidebar {

@@ -2,17 +2,49 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
+  Bell,
   BellRing,
   CircleDollarSign,
+  CreditCard,
+  Download,
+  FileClock,
   GraduationCap,
   LoaderCircle,
+  Mail,
+  Plus,
   Save,
   Settings2,
   ShieldAlert,
   ShieldCheck,
+  Tags,
+  Trash2,
   X,
 } from 'lucide-vue-next'
 
+import {
+  createTaxonomyItem,
+  deleteTaxonomyItem,
+  downloadAdminCsv,
+  fetchAdminTaxonomy,
+  fetchAuditLogs,
+  fetchNotificationTemplates,
+  fetchPaymentConfig,
+  fetchPoliciesConfig,
+  fetchSmtpConfig,
+  saveNotificationTemplate,
+  savePaymentConfig,
+  savePoliciesConfig,
+  saveSmtpConfig,
+  testSmtpConfig,
+  updateTaxonomyItem,
+  type AuditEventRecord,
+  type MaskedPaymentConfig,
+  type MaskedSmtpConfig,
+  type NotificationTemplate,
+  type PolicyRetentionSettings,
+  type TaxonomyItem,
+  type TaxonomyKind,
+} from '../api/governance'
 import { fetchSettings, saveSettings, type PlatformSettings } from '../api/settings'
 
 const { t } = useI18n()
@@ -26,8 +58,18 @@ const COMMISSION_MIN = 0
 const COMMISSION_MAX = 100
 const TOAST_DURATION_MS = 5000
 
+type WorkspaceKey = 'base' | 'taxonomy' | 'integrations' | 'templates' | 'policies' | 'audit'
 type TabKey = 'academic' | 'financial' | 'system'
 type ToastType = 'success' | 'error'
+
+const workspaces: { key: WorkspaceKey; labelKey: string; icon: unknown }[] = [
+  { key: 'base', labelKey: 'admin.settings.workspaces.base', icon: Settings2 },
+  { key: 'taxonomy', labelKey: 'admin.settings.workspaces.taxonomy', icon: Tags },
+  { key: 'integrations', labelKey: 'admin.settings.workspaces.integrations', icon: CreditCard },
+  { key: 'templates', labelKey: 'admin.settings.workspaces.templates', icon: Bell },
+  { key: 'policies', labelKey: 'admin.settings.workspaces.policies', icon: ShieldCheck },
+  { key: 'audit', labelKey: 'admin.settings.workspaces.audit', icon: FileClock },
+]
 
 const tabs: { key: TabKey; labelKey: string; icon: unknown }[] = [
   { key: 'academic', labelKey: 'admin.settings.tabs.academic', icon: GraduationCap },
@@ -35,6 +77,7 @@ const tabs: { key: TabKey; labelKey: string; icon: unknown }[] = [
   { key: 'system', labelKey: 'admin.settings.tabs.system', icon: Settings2 },
 ]
 
+const activeWorkspace = ref<WorkspaceKey>('base')
 const activeTab = ref<TabKey>('academic')
 
 const form = reactive<PlatformSettings>({
@@ -62,7 +105,6 @@ function asFlag(value: unknown, fallback: boolean): boolean {
   return typeof value === 'boolean' ? value : fallback
 }
 
-/** Fill the form from an API payload, tolerating missing or renamed fields. */
 function applySettings(settings: Partial<PlatformSettings> | null | undefined): void {
   form.institute_name = asText(settings?.institute_name, '')
   form.support_email = asText(settings?.support_email, '')
@@ -81,6 +123,62 @@ const saving = ref(false)
 const loadError = ref('')
 const toast = ref<{ type: ToastType; message: string } | null>(null)
 let toastTimer: ReturnType<typeof setTimeout> | null = null
+
+const workspaceLoading = ref(false)
+
+// Taxonomy state
+const taxonomyItems = ref<TaxonomyItem[]>([])
+const newTaxForm = reactive<{
+  kind: TaxonomyKind
+  code: string
+  label_fa: string
+  label_en: string
+}>({ kind: 'language', code: '', label_fa: '', label_en: '' })
+
+// SMTP & Payment state (masked secrets)
+const smtpConfig = ref<MaskedSmtpConfig | null>(null)
+const smtpForm = reactive({
+  host: '',
+  port: 587,
+  username: '',
+  password: '',
+  sender_name: '',
+  sender_email: '',
+  use_tls: true,
+})
+const testEmailRecipient = ref('')
+
+const paymentConfig = ref<MaskedPaymentConfig | null>(null)
+const paymentForm = reactive({
+  provider: 'zarinpal' as 'zarinpal' | 'idpay' | 'stripe' | 'manual',
+  merchant_id: '',
+  secret_key: '',
+  webhook_secret: '',
+  currency: 'تومان',
+  enabled_methods: ['online_gateway', 'wallet_credit'],
+  sandbox_mode: true,
+})
+
+// Policies & Notification templates
+const policiesForm = reactive<PolicyRetentionSettings>({
+  late_submission_policy: 'allow_marked_late',
+  refund_policy: 'full_within_window',
+  booking_horizon_days: 30,
+  retention_accounts_days: 730,
+  retention_audit_days: 1095,
+  retention_recordings_days: 180,
+})
+const templates = ref<NotificationTemplate[]>([])
+
+// Audit logs
+const auditLogs = ref<AuditEventRecord[]>([])
+const auditFilters = reactive({
+  actor: '',
+  action: '',
+  entity_type: '',
+  from: '',
+  to: '',
+})
 
 const currencyLabel = computed(() => form.currency.trim())
 
@@ -111,14 +209,10 @@ function validate(): boolean {
   if (!EMAIL_PATTERN.test(form.support_email.trim())) {
     errors.support_email = t('validation.supportEmail')
   }
-  if (
-    !inRange(Number(form.default_class_duration), CLASS_DURATION_MIN, CLASS_DURATION_MAX)
-  ) {
+  if (!inRange(Number(form.default_class_duration), CLASS_DURATION_MIN, CLASS_DURATION_MAX)) {
     errors.default_class_duration = t('validation.classDuration')
   }
-  if (
-    !inRange(Number(form.min_cancellation_hours), CANCELLATION_HOURS_MIN, CANCELLATION_HOURS_MAX)
-  ) {
+  if (!inRange(Number(form.min_cancellation_hours), CANCELLATION_HOURS_MIN, CANCELLATION_HOURS_MAX)) {
     errors.min_cancellation_hours = t('validation.cancellationHours')
   }
   if (!Number.isFinite(Number(form.default_hourly_rate)) || Number(form.default_hourly_rate) < 0) {
@@ -189,6 +283,182 @@ async function submit(): Promise<void> {
   }
 }
 
+async function switchWorkspace(ws: WorkspaceKey): Promise<void> {
+  activeWorkspace.value = ws
+  if (ws === 'base') return
+  workspaceLoading.value = true
+  try {
+    if (ws === 'taxonomy') {
+      taxonomyItems.value = await fetchAdminTaxonomy()
+    } else if (ws === 'integrations') {
+      const [smtp, pay] = await Promise.all([fetchSmtpConfig(), fetchPaymentConfig()])
+      smtpConfig.value = smtp
+      smtpForm.host = smtp.host
+      smtpForm.port = smtp.port
+      smtpForm.username = smtp.username
+      smtpForm.password = ''
+      smtpForm.sender_name = smtp.sender_name
+      smtpForm.sender_email = smtp.sender_email
+      smtpForm.use_tls = smtp.use_tls
+
+      paymentConfig.value = pay
+      paymentForm.provider = pay.provider
+      paymentForm.merchant_id = pay.merchant_id
+      paymentForm.secret_key = ''
+      paymentForm.webhook_secret = ''
+      paymentForm.currency = pay.currency
+      paymentForm.enabled_methods = [...pay.enabled_methods]
+      paymentForm.sandbox_mode = pay.sandbox_mode
+    } else if (ws === 'templates') {
+      templates.value = await fetchNotificationTemplates()
+    } else if (ws === 'policies') {
+      Object.assign(policiesForm, await fetchPoliciesConfig())
+    } else if (ws === 'audit') {
+      auditLogs.value = await fetchAuditLogs(auditFilters)
+    }
+  } catch {
+    notify('error', 'خطا در بارگذاری بخش انتخاب‌شده')
+  } finally {
+    workspaceLoading.value = false
+  }
+}
+
+async function addTaxonomy(): Promise<void> {
+  if (!newTaxForm.code.trim() || !newTaxForm.label_fa.trim() || !newTaxForm.label_en.trim()) {
+    return
+  }
+  try {
+    const created = await createTaxonomyItem({
+      kind: newTaxForm.kind,
+      code: newTaxForm.code.trim(),
+      label_fa: newTaxForm.label_fa.trim(),
+      label_en: newTaxForm.label_en.trim(),
+    })
+    taxonomyItems.value.push(created)
+    newTaxForm.code = ''
+    newTaxForm.label_fa = ''
+    newTaxForm.label_en = ''
+    notify('success', 'آیتم تاکسونومی جدید اضافه شد.')
+  } catch {
+    notify('error', 'افزودن آیتم تاکسونومی ناموفق بود.')
+  }
+}
+
+async function toggleTaxonomyActive(item: TaxonomyItem): Promise<void> {
+  try {
+    const updated = await updateTaxonomyItem(item.id, { active: !item.active })
+    taxonomyItems.value = taxonomyItems.value.map((i) => (i.id === updated.id ? updated : i))
+    notify('success', 'وضعیت آیتم تاکسونومی به‌روزرسانی شد.')
+  } catch {
+    notify('error', 'به‌روزرسانی آیتم ناموفق بود.')
+  }
+}
+
+async function removeTaxonomy(item: TaxonomyItem): Promise<void> {
+  try {
+    await deleteTaxonomyItem(item.id)
+    taxonomyItems.value = taxonomyItems.value.filter((i) => i.id !== item.id)
+    notify('success', 'آیتم تاکسونومی حذف شد.')
+  } catch {
+    notify('error', 'حذف آیتم ناموفق بود.')
+  }
+}
+
+async function submitSmtp(): Promise<void> {
+  try {
+    const saved = await saveSmtpConfig({
+      host: smtpForm.host.trim(),
+      port: Number(smtpForm.port),
+      username: smtpForm.username.trim(),
+      password: smtpForm.password.trim() || undefined,
+      sender_name: smtpForm.sender_name.trim(),
+      sender_email: smtpForm.sender_email.trim(),
+      use_tls: smtpForm.use_tls,
+    })
+    smtpConfig.value = saved
+    smtpForm.password = ''
+    notify('success', 'تنظیمات SMTP به‌صورت امن و ماسک‌شده ذخیره شد.')
+  } catch {
+    notify('error', 'ذخیره تنظیمات SMTP ناموفق بود.')
+  }
+}
+
+async function sendTestSmtp(): Promise<void> {
+  if (!EMAIL_PATTERN.test(testEmailRecipient.value.trim())) {
+    notify('error', 'لطفاً یک ایمیل معتبر برای ارسال آزمایشی وارد کنید.')
+    return
+  }
+  try {
+    smtpConfig.value = await testSmtpConfig(testEmailRecipient.value.trim())
+    notify('success', smtpConfig.value.last_test_status || 'تست SMTP با موفقیت انجام شد.')
+  } catch {
+    notify('error', 'ارسال ایمیل آزمایشی ناموفق بود.')
+  }
+}
+
+async function submitPayment(): Promise<void> {
+  try {
+    const saved = await savePaymentConfig({
+      provider: paymentForm.provider,
+      merchant_id: paymentForm.merchant_id.trim(),
+      secret_key: paymentForm.secret_key.trim() || undefined,
+      webhook_secret: paymentForm.webhook_secret.trim() || undefined,
+      currency: paymentForm.currency.trim(),
+      enabled_methods: paymentForm.enabled_methods,
+      sandbox_mode: paymentForm.sandbox_mode,
+    })
+    paymentConfig.value = saved
+    paymentForm.secret_key = ''
+    paymentForm.webhook_secret = ''
+    notify('success', 'تنظیمات درگاه پرداخت با موفقیت ذخیره شد.')
+  } catch {
+    notify('error', 'ذخیره تنظیمات درگاه پرداخت ناموفق بود.')
+  }
+}
+
+async function submitTemplate(tpl: NotificationTemplate): Promise<void> {
+  try {
+    await saveNotificationTemplate(tpl.key, {
+      channel_email: tpl.channel_email,
+      channel_in_app: tpl.channel_in_app,
+      subject_fa: tpl.subject_fa,
+      body_fa: tpl.body_fa,
+    })
+    notify('success', `قالب «${tpl.title_fa}» ذخیره شد.`)
+  } catch {
+    notify('error', 'ذخیره قالب اعلان ناموفق بود.')
+  }
+}
+
+async function submitPolicies(): Promise<void> {
+  try {
+    Object.assign(policiesForm, await savePoliciesConfig({ ...policiesForm }))
+    notify('success', 'سیاست‌های نگهداری داده و رزرو ذخیره شد.')
+  } catch {
+    notify('error', 'ذخیره سیاست‌های نگهداری ناموفق بود.')
+  }
+}
+
+async function filterAuditLogs(): Promise<void> {
+  workspaceLoading.value = true
+  try {
+    auditLogs.value = await fetchAuditLogs(auditFilters)
+  } catch {
+    notify('error', 'دریافت گزارش ممیزی ناموفق بود.')
+  } finally {
+    workspaceLoading.value = false
+  }
+}
+
+async function exportAudit(): Promise<void> {
+  try {
+    await downloadAdminCsv('audit')
+    notify('success', 'خروجی CSV گزارش ممیزی آماده شد.')
+  } catch {
+    notify('error', 'دانلود خروجی ممیزی ناموفق بود.')
+  }
+}
+
 onMounted(load)
 </script>
 
@@ -205,200 +475,485 @@ onMounted(load)
       </span>
     </header>
 
-    <p v-if="loading" class="panel state" data-test="settings-loading">
-      <LoaderCircle :size="16" class="spin" />
-      {{ t('common.loading') }}
-    </p>
+    <nav class="workspace-nav" aria-label="بخش‌های پیکربندی">
+      <button
+        v-for="ws in workspaces"
+        :key="ws.key"
+        type="button"
+        class="ws-btn"
+        :class="{ 'ws-active': activeWorkspace === ws.key }"
+        :data-test="`settings-workspace-${ws.key}`"
+        @click="switchWorkspace(ws.key)"
+      >
+        <component :is="ws.icon" :size="15" />
+        {{ t(ws.labelKey) }}
+      </button>
+    </nav>
 
-    <p v-else-if="loadError" class="panel state state-error" role="alert" data-test="settings-load-error">
-      {{ loadError }}
-    </p>
+    <template v-if="activeWorkspace === 'base'">
+      <p v-if="loading" class="panel state" data-test="settings-loading">
+        <LoaderCircle :size="16" class="spin" />
+        {{ t('common.loading') }}
+      </p>
 
-    <form v-else class="panel" data-test="settings-form" @submit.prevent="submit">
-      <div class="tabs" role="tablist" :aria-label="t('admin.settings.tabsAria')">
-        <button
-          v-for="tab in tabs"
-          :key="tab.key"
-          type="button"
-          role="tab"
-          class="tab"
-          :class="{ 'tab-active': activeTab === tab.key }"
-          :aria-selected="activeTab === tab.key ? 'true' : 'false'"
-          :data-test="`settings-tab-${tab.key}`"
-          @click="activeTab = tab.key"
-        >
-          <component :is="tab.icon" :size="16" />
-          {{ t(tab.labelKey) }}
-        </button>
-      </div>
+      <p v-else-if="loadError" class="panel state state-error" role="alert" data-test="settings-load-error">
+        {{ loadError }}
+      </p>
 
-      <div v-if="activeTab === 'academic'" class="tab-panel" data-test="settings-panel-academic">
-        <label class="field">
-          <span class="field-label">{{ t('admin.settings.instituteName') }}</span>
-          <input v-model="form.institute_name" data-test="institute-name" type="text" />
-          <span v-if="errors.institute_name" class="field-error" data-test="institute-name-error">
-            {{ errors.institute_name }}
-          </span>
-        </label>
+      <form v-else class="panel" data-test="settings-form" @submit.prevent="submit">
+        <div class="tabs" role="tablist" :aria-label="t('admin.settings.tabsAria')">
+          <button
+            v-for="tab in tabs"
+            :key="tab.key"
+            type="button"
+            role="tab"
+            class="tab"
+            :class="{ 'tab-active': activeTab === tab.key }"
+            :aria-selected="activeTab === tab.key ? 'true' : 'false'"
+            :data-test="`settings-tab-${tab.key}`"
+            @click="activeTab = tab.key"
+          >
+            <component :is="tab.icon" :size="16" />
+            {{ t(tab.labelKey) }}
+          </button>
+        </div>
 
-        <label class="field">
-          <span class="field-label">{{ t('admin.settings.supportEmail') }}</span>
-          <input v-model="form.support_email" data-test="support-email" type="email" dir="ltr" />
-          <span v-if="errors.support_email" class="field-error" data-test="support-email-error">
-            {{ errors.support_email }}
-          </span>
-        </label>
-
-        <div class="field-row">
+        <div v-if="activeTab === 'academic'" class="tab-panel" data-test="settings-panel-academic">
           <label class="field">
-            <span class="field-label">{{ t('admin.settings.classDuration') }}</span>
-            <input
-              v-model.number="form.default_class_duration"
-              data-test="class-duration"
-              type="number"
-              min="1"
-              max="1440"
-              step="5"
-            />
-            <span class="field-hint">{{ t('admin.settings.classDurationHint') }}</span>
-            <span
-              v-if="errors.default_class_duration"
-              class="field-error"
-              data-test="class-duration-error"
-            >
-              {{ errors.default_class_duration }}
+            <span class="field-label">{{ t('admin.settings.instituteName') }}</span>
+            <input v-model="form.institute_name" data-test="institute-name" type="text" />
+            <span v-if="errors.institute_name" class="field-error" data-test="institute-name-error">
+              {{ errors.institute_name }}
             </span>
           </label>
 
           <label class="field">
-            <span class="field-label">{{ t('admin.settings.cancellationHours') }}</span>
+            <span class="field-label">{{ t('admin.settings.supportEmail') }}</span>
+            <input v-model="form.support_email" data-test="support-email" type="email" dir="ltr" />
+            <span v-if="errors.support_email" class="field-error" data-test="support-email-error">
+              {{ errors.support_email }}
+            </span>
+          </label>
+
+          <div class="field-row">
+            <label class="field">
+              <span class="field-label">{{ t('admin.settings.classDuration') }}</span>
+              <input
+                v-model.number="form.default_class_duration"
+                data-test="class-duration"
+                type="number"
+                min="1"
+                max="1440"
+                step="5"
+              />
+              <span class="field-hint">{{ t('admin.settings.classDurationHint') }}</span>
+              <span
+                v-if="errors.default_class_duration"
+                class="field-error"
+                data-test="class-duration-error"
+              >
+                {{ errors.default_class_duration }}
+              </span>
+            </label>
+
+            <label class="field">
+              <span class="field-label">{{ t('admin.settings.cancellationHours') }}</span>
+              <input
+                v-model.number="form.min_cancellation_hours"
+                data-test="cancellation-hours"
+                type="number"
+                min="0"
+                max="720"
+                step="1"
+              />
+              <span class="field-hint">{{ t('admin.settings.cancellationHoursHint') }}</span>
+              <span
+                v-if="errors.min_cancellation_hours"
+                class="field-error"
+                data-test="cancellation-hours-error"
+              >
+                {{ errors.min_cancellation_hours }}
+              </span>
+            </label>
+          </div>
+        </div>
+
+        <div v-else-if="activeTab === 'financial'" class="tab-panel" data-test="settings-panel-financial">
+          <label class="field">
+            <span class="field-label">{{ t('admin.settings.defaultRate') }}</span>
             <input
-              v-model.number="form.min_cancellation_hours"
-              data-test="cancellation-hours"
+              v-model.number="form.default_hourly_rate"
+              data-test="default-rate"
               type="number"
               min="0"
-              max="720"
+              step="1000"
+            />
+            <span class="field-hint">{{ currencyLabel }}</span>
+            <span
+              v-if="errors.default_hourly_rate"
+              class="field-error"
+              data-test="default-rate-error"
+            >
+              {{ errors.default_hourly_rate }}
+            </span>
+          </label>
+
+          <label class="field">
+            <span class="field-label">{{ t('admin.settings.currency') }}</span>
+            <input
+              v-model="form.currency"
+              data-test="currency"
+              type="text"
+              :placeholder="t('admin.settings.currencyPlaceholder')"
+            />
+            <span v-if="errors.currency" class="field-error" data-test="currency-error">
+              {{ errors.currency }}
+            </span>
+          </label>
+
+          <label class="field">
+            <span class="field-label">{{ t('admin.settings.commissionRate') }}</span>
+            <input
+              v-model.number="form.commission_rate"
+              data-test="commission-rate"
+              type="number"
+              min="0"
+              max="100"
               step="1"
             />
-            <span class="field-hint">{{ t('admin.settings.cancellationHoursHint') }}</span>
+            <span class="field-hint">{{ t('admin.settings.commissionRateHint') }}</span>
             <span
-              v-if="errors.min_cancellation_hours"
+              v-if="errors.commission_rate"
               class="field-error"
-              data-test="cancellation-hours-error"
+              data-test="commission-rate-error"
             >
-              {{ errors.min_cancellation_hours }}
+              {{ errors.commission_rate }}
             </span>
           </label>
         </div>
-      </div>
 
-      <div v-else-if="activeTab === 'financial'" class="tab-panel" data-test="settings-panel-financial">
-        <label class="field">
-          <span class="field-label">{{ t('admin.settings.defaultRate') }}</span>
-          <input
-            v-model.number="form.default_hourly_rate"
-            data-test="default-rate"
-            type="number"
-            min="0"
-            step="1000"
-          />
-          <span class="field-hint">{{ currencyLabel }}</span>
-          <span
-            v-if="errors.default_hourly_rate"
-            class="field-error"
-            data-test="default-rate-error"
-          >
-            {{ errors.default_hourly_rate }}
-          </span>
-        </label>
-
-        <label class="field">
-          <span class="field-label">{{ t('admin.settings.currency') }}</span>
-          <input
-            v-model="form.currency"
-            data-test="currency"
-            type="text"
-            :placeholder="t('admin.settings.currencyPlaceholder')"
-          />
-          <span v-if="errors.currency" class="field-error" data-test="currency-error">
-            {{ errors.currency }}
-          </span>
-        </label>
-
-        <label class="field">
-          <span class="field-label">{{ t('admin.settings.commissionRate') }}</span>
-          <input
-            v-model.number="form.commission_rate"
-            data-test="commission-rate"
-            type="number"
-            min="0"
-            max="100"
-            step="1"
-          />
-          <span class="field-hint">{{ t('admin.settings.commissionRateHint') }}</span>
-          <span
-            v-if="errors.commission_rate"
-            class="field-error"
-            data-test="commission-rate-error"
-          >
-            {{ errors.commission_rate }}
-          </span>
-        </label>
-      </div>
-
-      <div v-else class="tab-panel" data-test="settings-panel-system">
-        <label class="switch-row">
-          <span class="switch-copy">
-            <span class="switch-title">
-              <BellRing :size="16" />
-              {{ t('admin.settings.emailNotifications') }}
+        <div v-else class="tab-panel" data-test="settings-panel-system">
+          <label class="switch-row">
+            <span class="switch-copy">
+              <span class="switch-title">
+                <BellRing :size="16" />
+                {{ t('admin.settings.emailNotifications') }}
+              </span>
+              <span class="field-hint">{{ t('admin.settings.emailNotificationsHint') }}</span>
             </span>
-            <span class="field-hint">{{ t('admin.settings.emailNotificationsHint') }}</span>
-          </span>
-          <input
-            v-model="form.enable_email_notifications"
-            data-test="email-notifications-toggle"
-            type="checkbox"
-            class="switch-input"
-          />
-          <span class="switch-track" aria-hidden="true" />
-        </label>
+            <input
+              v-model="form.enable_email_notifications"
+              data-test="email-notifications-toggle"
+              type="checkbox"
+              class="switch-input"
+            />
+            <span class="switch-track" aria-hidden="true" />
+          </label>
 
-        <label class="switch-row">
-          <span class="switch-copy">
-            <span class="switch-title">
-              <ShieldAlert :size="16" />
-              {{ t('admin.settings.maintenanceMode') }}
+          <label class="switch-row">
+            <span class="switch-copy">
+              <span class="switch-title">
+                <ShieldAlert :size="16" />
+                {{ t('admin.settings.maintenanceMode') }}
+              </span>
+              <span class="field-hint">{{ t('admin.settings.maintenanceModeHint') }}</span>
             </span>
-            <span class="field-hint">{{ t('admin.settings.maintenanceModeHint') }}</span>
-          </span>
-          <input
-            v-model="form.maintenance_mode"
-            data-test="maintenance-toggle"
-            type="checkbox"
-            class="switch-input"
-          />
-          <span class="switch-track" aria-hidden="true" />
-        </label>
+            <input
+              v-model="form.maintenance_mode"
+              data-test="maintenance-toggle"
+              type="checkbox"
+              class="switch-input"
+            />
+            <span class="switch-track" aria-hidden="true" />
+          </label>
 
-        <p v-if="form.maintenance_mode" class="maintenance-warning" data-test="maintenance-warning">
-          <ShieldAlert :size="16" />
-          {{ t('admin.settings.maintenanceWarning') }}
+          <p v-if="form.maintenance_mode" class="maintenance-warning" data-test="maintenance-warning">
+            <ShieldAlert :size="16" />
+            {{ t('admin.settings.maintenanceWarning') }}
+          </p>
+        </div>
+
+        <p class="security-note" data-test="settings-security-note">
+          <ShieldCheck :size="16" />
+          {{ t('admin.settings.securityNote') }}
         </p>
+
+        <div class="form-actions">
+          <button type="submit" class="save-button" data-test="settings-submit" :disabled="saving">
+            <Save :size="16" />
+            {{ saving ? t('common.saving') : t('admin.settings.submit') }}
+          </button>
+        </div>
+      </form>
+    </template>
+
+    <!-- Workspace: Taxonomy CRUD -->
+    <div v-else-if="activeWorkspace === 'taxonomy'" class="panel" data-test="taxonomy-panel">
+      <h3>مدیریت تاکسونومی (زبان‌ها، سطوح آموزشی و موضوعات)</h3>
+      <form class="inline-grid" @submit.prevent="addTaxonomy">
+        <select v-model="newTaxForm.kind" data-test="taxonomy-kind">
+          <option value="language">زبان</option>
+          <option value="level">سطح (CEFR)</option>
+          <option value="subject">موضوع تخصصی</option>
+        </select>
+        <input v-model="newTaxForm.code" required placeholder="کد انگلیسی (مثلاً ielts)" dir="ltr" data-test="taxonomy-code" />
+        <input v-model="newTaxForm.label_fa" required placeholder="عنوان فارسی" data-test="taxonomy-label-fa" />
+        <input v-model="newTaxForm.label_en" required placeholder="English label" dir="ltr" data-test="taxonomy-label-en" />
+        <button type="submit" class="save-button" data-test="taxonomy-add-btn">
+          <Plus :size="15" />
+          افزودن
+        </button>
+      </form>
+
+      <div class="table-scroll">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>دسته</th>
+              <th>کد</th>
+              <th>عنوان فارسی</th>
+              <th>عنوان انگلیسی</th>
+              <th>وضعیت</th>
+              <th>اقدام</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="item in taxonomyItems" :key="item.id" data-test="taxonomy-row">
+              <td>{{ item.kind }}</td>
+              <td dir="ltr">{{ item.code }}</td>
+              <td>{{ item.label_fa }}</td>
+              <td dir="ltr">{{ item.label_en }}</td>
+              <td>{{ item.active ? 'فعال' : 'غیرفعال' }}</td>
+              <td class="row-actions">
+                <button type="button" class="mini-btn" @click="toggleTaxonomyActive(item)">
+                  {{ item.active ? 'غیرفعال‌سازی' : 'فعال‌سازی' }}
+                </button>
+                <button type="button" class="mini-btn danger" data-test="taxonomy-delete" @click="removeTaxonomy(item)">
+                  <Trash2 :size="13" />
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
       </div>
+    </div>
 
-      <p class="security-note" data-test="settings-security-note">
-        <ShieldCheck :size="16" />
-        {{ t('admin.settings.securityNote') }}
-      </p>
+    <!-- Workspace: Masked Integrations (SMTP & Payment) -->
+    <div v-else-if="activeWorkspace === 'integrations'" class="panel" data-test="integrations-panel">
+      <h3>پیکربندی ایمیل (SMTP)</h3>
+      <form class="field-stack" @submit.prevent="submitSmtp">
+        <div class="field-row">
+          <label class="field">
+            <span class="field-label">میزبان SMTP</span>
+            <input v-model="smtpForm.host" required dir="ltr" data-test="smtp-host" />
+          </label>
+          <label class="field">
+            <span class="field-label">پورت</span>
+            <input v-model.number="smtpForm.port" required type="number" dir="ltr" data-test="smtp-port" />
+          </label>
+        </div>
+        <div class="field-row">
+          <label class="field">
+            <span class="field-label">نام کاربری</span>
+            <input v-model="smtpForm.username" dir="ltr" data-test="smtp-username" />
+          </label>
+          <label class="field">
+            <span class="field-label">
+              رمز عبور جدید
+              <span v-if="smtpConfig?.has_password" class="masked-hint">
+                (فعلی: {{ smtpConfig.password_masked }})
+              </span>
+            </span>
+            <input
+              v-model="smtpForm.password"
+              type="password"
+              dir="ltr"
+              placeholder="در صورت عدم تغییر خالی بگذارید"
+              data-test="smtp-password"
+            />
+          </label>
+        </div>
+        <div class="field-row">
+          <label class="field">
+            <span class="field-label">نام فرستنده</span>
+            <input v-model="smtpForm.sender_name" required data-test="smtp-sender-name" />
+          </label>
+          <label class="field">
+            <span class="field-label">ایمیل فرستنده</span>
+            <input v-model="smtpForm.sender_email" required type="email" dir="ltr" data-test="smtp-sender-email" />
+          </label>
+        </div>
+        <div class="row-actions">
+          <button type="submit" class="save-button" data-test="smtp-save">ذخیره تنظیمات SMTP</button>
+          <input
+            v-model="testEmailRecipient"
+            type="email"
+            dir="ltr"
+            placeholder="test@example.com"
+            class="inline-input"
+            data-test="smtp-test-email"
+          />
+          <button type="button" class="mini-btn" data-test="smtp-test-btn" @click="sendTestSmtp">
+            <Mail :size="14" />
+            ارسال ایمیل آزمایشی
+          </button>
+        </div>
+        <p v-if="smtpConfig?.last_test_status" class="field-hint" data-test="smtp-test-result">
+          {{ smtpConfig.last_test_status }}
+        </p>
+      </form>
 
-      <div class="form-actions">
-        <button type="submit" class="save-button" data-test="settings-submit" :disabled="saving">
-          <Save :size="16" />
-          {{ saving ? t('common.saving') : t('admin.settings.submit') }}
+      <hr class="sep" />
+
+      <h3>پیکربندی درگاه پرداخت</h3>
+      <form class="field-stack" @submit.prevent="submitPayment">
+        <div class="field-row">
+          <label class="field">
+            <span class="field-label">درگاه فعال</span>
+            <select v-model="paymentForm.provider" data-test="payment-provider">
+              <option value="zarinpal">زرین‌پال (ZarinPal)</option>
+              <option value="idpay">آیدی‌پی (IDPay)</option>
+              <option value="stripe">Stripe</option>
+              <option value="manual">کارت‌به‌کارت / دستی</option>
+            </select>
+          </label>
+          <label class="field">
+            <span class="field-label">شناسه پذیرنده (Merchant ID)</span>
+            <input v-model="paymentForm.merchant_id" dir="ltr" data-test="payment-merchant" />
+          </label>
+        </div>
+        <div class="field-row">
+          <label class="field">
+            <span class="field-label">
+              کلید محرمانه (Secret Key)
+              <span v-if="paymentConfig?.has_secret_key" class="masked-hint">
+                (فعلی: {{ paymentConfig.secret_key_masked }})
+              </span>
+            </span>
+            <input
+              v-model="paymentForm.secret_key"
+              type="password"
+              dir="ltr"
+              placeholder="فقط برای تغییر مقدار جدید وارد کنید"
+              data-test="payment-secret"
+            />
+          </label>
+          <label class="field">
+            <span class="field-label">حالت آزمایشی (Sandbox)</span>
+            <select v-model="paymentForm.sandbox_mode" data-test="payment-sandbox">
+              <option :value="true">فعال (Sandbox)</option>
+              <option :value="false">عملیاتی (Live)</option>
+            </select>
+          </label>
+        </div>
+        <button type="submit" class="save-button" data-test="payment-save">ذخیره تنظیمات پرداخت</button>
+      </form>
+    </div>
+
+    <!-- Workspace: Notification Templates -->
+    <div v-else-if="activeWorkspace === 'templates'" class="panel" data-test="templates-panel">
+      <h3>قالب‌های اعلان خودکار</h3>
+      <div v-for="tpl in templates" :key="tpl.key" class="tpl-card" data-test="template-card">
+        <div class="tpl-head">
+          <strong>{{ tpl.title_fa }}</strong>
+          <div class="row-actions">
+            <label class="checkbox-label">
+              <input v-model="tpl.channel_email" type="checkbox" />
+              ایمیل
+            </label>
+            <label class="checkbox-label">
+              <input v-model="tpl.channel_in_app" type="checkbox" />
+              درون‌برنامه‌ای
+            </label>
+          </div>
+        </div>
+        <input v-model="tpl.subject_fa" type="text" placeholder="عنوان اعلان" />
+        <textarea v-model="tpl.body_fa" rows="2" />
+        <button type="button" class="mini-btn" @click="submitTemplate(tpl)">ذخیره قالب</button>
+      </div>
+    </div>
+
+    <!-- Workspace: Policies & Retention -->
+    <form v-else-if="activeWorkspace === 'policies'" class="panel" data-test="policies-panel" @submit.prevent="submitPolicies">
+      <h3>سیاست‌های آموزشی و نگهداری داده (Retention)</h3>
+      <div class="field-row">
+        <label class="field">
+          <span class="field-label">سیاست تحویل تکلیف پس از مهلت</span>
+          <select v-model="policiesForm.late_submission_policy">
+            <option value="allow_marked_late">اجازه ارسال با برچسب تأخیر</option>
+            <option value="block_after_deadline">مسدودسازی پس از مهلت</option>
+          </select>
+        </label>
+        <label class="field">
+          <span class="field-label">سیاست بازگشت وجه</span>
+          <select v-model="policiesForm.refund_policy">
+            <option value="full_within_window">بازگشت کامل درون مهلت مجاز</option>
+            <option value="credit_only">شارژ کیف پول آموزشی</option>
+            <option value="manual_review">بررسی دستی مدیر</option>
+          </select>
+        </label>
+      </div>
+      <div class="field-row">
+        <label class="field">
+          <span class="field-label">افق زمانی مجاز رزرو (روز)</span>
+          <input v-model.number="policiesForm.booking_horizon_days" type="number" min="1" max="365" />
+        </label>
+        <label class="field">
+          <span class="field-label">مدت نگهداری لاگ‌های ممیزی (روز)</span>
+          <input v-model.number="policiesForm.retention_audit_days" type="number" min="30" max="3650" />
+        </label>
+        <label class="field">
+          <span class="field-label">مدت نگهداری ضبط کلاس‌ها (روز)</span>
+          <input v-model.number="policiesForm.retention_recordings_days" type="number" min="7" max="3650" />
+        </label>
+      </div>
+      <button type="submit" class="save-button" data-test="policies-save">ذخیره سیاست‌ها</button>
+    </form>
+
+    <!-- Workspace: Audit Logs -->
+    <div v-else-if="activeWorkspace === 'audit'" class="panel" data-test="audit-panel">
+      <div class="subbar">
+        <h3>گزارش ممیزی اقدامات مدیریتی (Audit Log)</h3>
+        <button type="button" class="mini-btn" @click="exportAudit">
+          <Download :size="14" />
+          خروجی CSV
         </button>
       </div>
-    </form>
+      <div class="inline-grid">
+        <input v-model="auditFilters.actor" placeholder="فیلتر ایمیل عامل…" dir="ltr" data-test="audit-filter-actor" />
+        <input v-model="auditFilters.action" placeholder="فیلتر عملیات (مثلاً approve)…" dir="ltr" data-test="audit-filter-action" />
+        <input v-model="auditFilters.entity_type" placeholder="نوع موجودیت…" dir="ltr" data-test="audit-filter-entity" />
+        <button type="button" class="save-button" data-test="audit-filter-btn" @click="filterAuditLogs">اعمال فیلتر</button>
+      </div>
+
+      <p v-if="workspaceLoading" class="state">
+        <LoaderCircle :size="16" class="spin" />
+        {{ t('common.loading') }}
+      </p>
+      <p v-else-if="auditLogs.length === 0" class="field-hint">رویدادی مطابق فیلتر ثبت نشده است.</p>
+      <div v-else class="table-scroll">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>زمان</th>
+              <th>عامل</th>
+              <th>عملیات</th>
+              <th>موجودیت</th>
+              <th>توضیحات / دلیل</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="ev in auditLogs" :key="ev.id" data-test="audit-row">
+              <td dir="ltr">{{ ev.created_at.slice(0, 19).replace('T', ' ') }}</td>
+              <td dir="ltr">{{ ev.actor_email }}</td>
+              <td dir="ltr"><code>{{ ev.action }}</code></td>
+              <td dir="ltr">{{ ev.entity_type }} ({{ ev.entity_id.slice(0, 8) }})</td>
+              <td>{{ ev.reason || '—' }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
 
     <Transition name="toast">
       <div
@@ -469,6 +1024,33 @@ onMounted(load)
   color: var(--primary);
 }
 
+.workspace-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ws-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card-bg);
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.ws-active {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: #fff;
+}
+
 .panel {
   display: flex;
   flex-direction: column;
@@ -477,6 +1059,11 @@ onMounted(load)
   background: var(--card-bg);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow);
+}
+
+.panel h3 {
+  margin: 0;
+  color: var(--primary);
 }
 
 .state {
@@ -526,13 +1113,6 @@ onMounted(load)
   font-size: var(--font-size-sm);
   font-weight: 600;
   cursor: pointer;
-  transition:
-    background 0.2s ease,
-    color 0.2s ease;
-}
-
-.tab:hover {
-  color: var(--primary);
 }
 
 .tab-active {
@@ -541,7 +1121,8 @@ onMounted(load)
   box-shadow: var(--shadow-sm, 0 1px 3px rgba(15, 23, 42, 0.12));
 }
 
-.tab-panel {
+.tab-panel,
+.field-stack {
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -568,6 +1149,11 @@ onMounted(load)
   font-weight: 600;
 }
 
+.masked-hint {
+  color: var(--primary);
+  font-size: var(--font-size-xs);
+}
+
 .field-hint {
   display: block;
   margin-top: 6px;
@@ -576,6 +1162,7 @@ onMounted(load)
 }
 
 input,
+select,
 textarea {
   width: 100%;
   padding: 11px 14px;
@@ -585,22 +1172,12 @@ textarea {
   color: var(--text);
   font-family: inherit;
   font-size: var(--font-size-sm);
-  transition:
-    border-color 0.2s ease,
-    box-shadow 0.2s ease;
 }
 
 textarea {
   resize: vertical;
-  min-height: 104px;
+  min-height: 76px;
   line-height: 1.7;
-}
-
-input:focus,
-textarea:focus {
-  outline: none;
-  border-color: var(--primary);
-  box-shadow: 0 0 0 3px var(--primary-light);
 }
 
 .field-error {
@@ -641,12 +1218,8 @@ textarea:focus {
   position: absolute;
   width: 1px;
   height: 1px;
-  padding: 0;
-  margin: -1px;
   overflow: hidden;
   clip: rect(0 0 0 0);
-  white-space: nowrap;
-  border: 0;
 }
 
 .switch-track {
@@ -656,7 +1229,6 @@ textarea:focus {
   height: 26px;
   border-radius: 999px;
   background: var(--border);
-  transition: background 0.2s ease;
 }
 
 .switch-track::after {
@@ -668,7 +1240,6 @@ textarea:focus {
   height: 20px;
   border-radius: 50%;
   background: #fff;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.25);
   transition: transform 0.2s ease;
 }
 
@@ -678,10 +1249,6 @@ textarea:focus {
 
 .switch-input:checked + .switch-track::after {
   transform: translateX(-20px);
-}
-
-.switch-input:focus-visible + .switch-track {
-  box-shadow: 0 0 0 3px var(--primary-light);
 }
 
 .maintenance-warning {
@@ -720,7 +1287,7 @@ textarea:focus {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 11px 24px;
+  padding: 11px 22px;
   border: 0;
   border-radius: var(--radius);
   background: var(--primary);
@@ -729,16 +1296,96 @@ textarea:focus {
   font-size: var(--font-size-sm);
   font-weight: 700;
   cursor: pointer;
-  transition: background 0.2s ease;
 }
 
-.save-button:hover:not(:disabled) {
-  background: var(--primary-hover);
+.inline-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  align-items: center;
 }
 
-.save-button:disabled {
-  cursor: not-allowed;
-  opacity: 0.65;
+.inline-input {
+  max-width: 240px;
+}
+
+.table-scroll {
+  overflow-x: auto;
+}
+
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: right;
+}
+
+.data-table th,
+.data-table td {
+  padding: 11px 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
+}
+
+.row-actions,
+.subbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mini-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.mini-btn.danger {
+  color: var(--error);
+}
+
+.sep {
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+.tpl-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+
+.tpl-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.checkbox-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--font-size-xs);
+}
+
+.checkbox-label input {
+  width: auto;
 }
 
 .toast {
@@ -774,27 +1421,8 @@ textarea:focus {
   place-items: center;
   padding: 4px;
   border: 0;
-  border-radius: 50%;
   background: transparent;
   color: inherit;
   cursor: pointer;
-  opacity: 0.7;
-}
-
-.toast-close:hover {
-  opacity: 1;
-}
-
-.toast-enter-active,
-.toast-leave-active {
-  transition:
-    opacity 0.2s ease,
-    transform 0.2s ease;
-}
-
-.toast-enter-from,
-.toast-leave-to {
-  opacity: 0;
-  transform: translateY(8px);
 }
 </style>

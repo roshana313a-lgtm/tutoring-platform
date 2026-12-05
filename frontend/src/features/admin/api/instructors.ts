@@ -13,6 +13,11 @@ export async function approveInstructor(instructorId: string): Promise<User> {
   return http.patch<User>(`/api/v1/admin/instructors/${instructorId}/approve`)
 }
 
-export async function rejectInstructor(instructorId: string): Promise<void> {
+export async function rejectInstructor(instructorId: string, reason?: string): Promise<void> {
+  const trimmed = reason?.trim()
+  if (trimmed) {
+    await http.patch<User>(`/api/v1/admin/instructors/${instructorId}/reject`, { reason: trimmed })
+    return
+  }
   await http.patch<void>(`/api/v1/admin/instructors/${instructorId}/reject`)
 }
