@@ -108,6 +108,26 @@ interface TokenPayload {
   role: UserRole
 }
 
+function csvCell(val: unknown): string {
+  let str = String(val ?? '')
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`
+  }
+  return `"${str.replace(/"/g, '""')}"`
+}
+
+function isSafeUrlOrPath(value: string): boolean {
+  const trimmed = value.trim()
+  if (!trimmed) return true
+  if (trimmed.startsWith('/media/')) return true
+  try {
+    const parsed = new URL(trimmed)
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:'
+  } catch {
+    return false
+  }
+}
+
 function sendError(
   res: Response,
   status: number,
@@ -167,6 +187,10 @@ function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): voi
     sendError(res, 401, 'INVALID_TOKEN', 'Invalid or expired token')
     return
   }
+  if (!user.is_active) {
+    sendError(res, 403, 'ACCOUNT_SUSPENDED', 'This account has been suspended')
+    return
+  }
   req.currentUser = user
   next()
 }
@@ -194,6 +218,10 @@ const loginSchema = z.object({
   password: z.string(),
 })
 
+const forgotPasswordSchema = z.object({
+  email: z.string().email(),
+})
+
 const teachingHistoryEntrySchema = z.object({
   id: z.string().min(1).max(64),
   title: z.string().trim().min(1).max(160),
@@ -207,7 +235,11 @@ const profileUpdateSchema = z
   .object({
     full_name: z.string().max(255).optional(),
     phone_number: z.string().max(50).optional(),
-    avatar_url: z.string().max(1024).optional(),
+    avatar_url: z
+      .string()
+      .max(1024)
+      .refine((v) => isSafeUrlOrPath(v), { message: 'Unsafe avatar URL' })
+      .optional(),
     timezone: z.string().max(64).optional(),
     date_of_birth: z
       .string()
@@ -427,7 +459,7 @@ const app = express()
 app.use(express.json())
 
 // Maintenance mode middleware
-const ALWAYS_ALLOWED_PATHS = new Set(['/health', '/api/v1/auth/login'])
+const ALWAYS_ALLOWED_PATHS = new Set(['/health', '/api/v1/auth/login', '/api/v1/auth/forgot-password'])
 app.use((req: Request, res: Response, next: NextFunction) => {
   if (
     !req.path.startsWith('/api/') ||
@@ -506,6 +538,31 @@ app.post('/api/v1/auth/login', (req, res) => {
     user: toUserResponse(user),
     access_token: signAccessToken(user),
     token_type: 'bearer',
+  })
+})
+
+app.post('/api/v1/auth/forgot-password', (req, res) => {
+  const parsed = forgotPasswordSchema.safeParse(req.body)
+  if (!parsed.success) {
+    sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+    return
+  }
+  const normalizedEmail = parsed.data.email.toLowerCase()
+  const matched = usersByEmail.get(normalizedEmail)
+  if (matched) {
+    recordAuditEvent({
+      actor: matched,
+      action: 'auth.password_reset_requested',
+      entity_type: 'user',
+      entity_id: matched.id,
+      before: null,
+      after: { email: matched.email },
+    })
+  }
+  // Always return uniform success message to avoid account enumeration
+  res.json({
+    ok: true,
+    message: 'If this email is registered, password reset instructions have been sent.',
   })
 })
 
@@ -860,7 +917,7 @@ app.get('/api/v1/dashboard/student/stats', requireRole('student'), (req: AuthedR
     .filter((h) => h.student_id === studentId)
     .map(enrichHomework)
   const pendingHomeworkList = myHomework.filter(
-    (h) => h.status === 'published' || h.status === 'overdue',
+    (h) => h.status === 'published' || h.status === 'overdue' || h.status === 'returned_for_revision',
   )
   const submittedOrGradedCount = myHomework.filter(
     (h) => h.status === 'submitted' || h.status === 'late_submitted' || h.status === 'graded',
@@ -1104,6 +1161,11 @@ app.post('/api/v1/student/bookings', requireRole('student'), (req: AuthedRequest
   }
   if (slot.is_booked) {
     sendError(res, 409, 'SLOT_UNAVAILABLE', 'This slot has already been booked')
+    return
+  }
+  const slotStartMs = Date.parse(slot.start_at)
+  if (Number.isFinite(slotStartMs) && slotStartMs <= Date.now()) {
+    sendError(res, 409, 'SLOT_EXPIRED', 'Cannot book a slot in the past')
     return
   }
 
@@ -1406,6 +1468,59 @@ app.post('/api/v1/student/homework/:homeworkId/submit', requireRole('student'), 
   res.json(enrichHomework(hw))
 })
 
+app.get(
+  '/api/v1/student/instructors/:instructorId/messages',
+  requireRole('student'),
+  (req: AuthedRequest, res) => {
+    const instructorId = String(req.params.instructorId)
+    const studentId = req.currentUser!.id
+    if (!isStudentAssignedToInstructor(instructorId, studentId)) {
+      sendError(res, 403, 'FORBIDDEN', 'Messaging is allowed only with your assigned instructors')
+      return
+    }
+    const thread = Array.from(messagesById.values())
+      .filter((m) => m.instructor_id === instructorId && m.student_id === studentId)
+      .sort((a, b) => a.created_at.localeCompare(b.created_at))
+    res.json(thread)
+  },
+)
+
+app.post(
+  '/api/v1/student/instructors/:instructorId/messages',
+  requireRole('student'),
+  (req: AuthedRequest, res) => {
+    const parsed = messageCreateSchema.safeParse(req.body)
+    if (!parsed.success) {
+      sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+      return
+    }
+    const instructorId = String(req.params.instructorId)
+    const student = req.currentUser!
+    if (!isStudentAssignedToInstructor(instructorId, student.id)) {
+      sendError(res, 403, 'FORBIDDEN', 'Messaging is allowed only with your assigned instructors')
+      return
+    }
+    const message: ClassMessage = {
+      id: crypto.randomUUID(),
+      instructor_id: instructorId,
+      student_id: student.id,
+      sender_id: student.id,
+      sender_role: 'student',
+      body: parsed.data.body,
+      created_at: new Date().toISOString(),
+    }
+    messagesById.set(message.id, message)
+    createNotification({
+      user_id: instructorId,
+      title: 'پیام جدید از زبان‌آموز',
+      message: `${student.full_name || student.email.split('@')[0]} برای شما پیامی ارسال کرد.`,
+      type: 'system',
+      link: '/dashboard/students',
+    })
+    res.status(201).json(message)
+  },
+)
+
 // Student Progress & Weak Areas
 app.get('/api/v1/student/progress', requireRole('student'), (req: AuthedRequest, res) => {
   const student = req.currentUser!
@@ -1510,7 +1625,13 @@ const materialCreateSchema = z.object({
   title: z.string().trim().min(2).max(160),
   kind: z.enum(['pdf', 'slides', 'audio']),
   summary: z.string().trim().max(500).optional().default(''),
-  recording_url: z.string().trim().max(500).nullable().optional(),
+  recording_url: z
+    .string()
+    .trim()
+    .max(500)
+    .refine((v) => isSafeUrlOrPath(v), { message: 'Unsafe recording URL' })
+    .nullable()
+    .optional(),
 })
 
 const homeworkCreateSchema = z.object({
@@ -2410,13 +2531,9 @@ app.post(
 
 app.get('/api/v1/instructor/export/records', requireRole('instructor'), (req: AuthedRequest, res) => {
   const instructorId = req.currentUser!.id
-  const escapeCsv = (val: unknown): string => {
-    const str = String(val ?? '').replace(/"/g, '""')
-    return `"${str}"`
-  }
 
   const rows: string[] = [
-    ['Type', 'Student', 'Title', 'Score', 'LevelOrMax', 'Date', 'Notes'].map(escapeCsv).join(','),
+    ['Type', 'Student', 'Title', 'Score', 'LevelOrMax', 'Date', 'Notes'].map(csvCell).join(','),
   ]
 
   for (const ev of evaluationsById.values()) {
@@ -2432,7 +2549,7 @@ app.get('/api/v1/instructor/export/records', requireRole('instructor'), (req: Au
         ev.created_at.slice(0, 10),
         ev.summary,
       ]
-        .map(escapeCsv)
+        .map(csvCell)
         .join(','),
     )
   }
@@ -2450,7 +2567,7 @@ app.get('/api/v1/instructor/export/records', requireRole('instructor'), (req: Au
         hw.submitted_at?.slice(0, 10) || hw.created_at.slice(0, 10),
         hw.feedback,
       ]
-        .map(escapeCsv)
+        .map(csvCell)
         .join(','),
     )
   }
@@ -2463,14 +2580,6 @@ app.get('/api/v1/instructor/export/records', requireRole('instructor'), (req: Au
 
 // Admin routes
 const MANAGED_ROLES = new Set<UserRole>(['student', 'instructor'])
-
-function csvCell(val: unknown): string {
-  let str = String(val ?? '')
-  if (/^[=+\-@\t\r]/.test(str)) {
-    str = `'${str}`
-  }
-  return `"${str.replace(/"/g, '""')}"`
-}
 
 app.get('/api/v1/admin/users', requireRole('admin'), (req, res) => {
   const includeAdmins = req.query.include_admins === 'true'
@@ -2752,7 +2861,7 @@ app.patch('/api/v1/admin/bookings/:bookingId/status', requireRole('admin'), (req
       title: 'لغو جلسه توسط مدیر مؤسسه',
       message: `جلسه به دلیل زیر توسط مدیر لغو شد: ${parsed.data.reason}`,
       type: 'booking',
-      link: uid === booking.instructor_id ? '/dashboard/instructor/classes' : '/dashboard/student/classes',
+      link: '/dashboard/classes',
     })
   }
   res.json({
@@ -2798,7 +2907,7 @@ app.patch('/api/v1/admin/bookings/:bookingId/attendance', requireRole('admin'), 
       title: 'اصلاح وضعیت حضور و غیاب',
       message: `وضعیت حضور و غیاب جلسه توسط مدیر به «${parsed.data.attendance}» تغییر یافت (${parsed.data.reason}).`,
       type: 'booking',
-      link: uid === booking.instructor_id ? '/dashboard/instructor/classes' : '/dashboard/student/classes',
+      link: '/dashboard/classes',
     })
   }
   res.json({

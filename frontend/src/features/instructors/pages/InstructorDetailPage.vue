@@ -80,10 +80,11 @@ const experienceLabel = computed(() =>
 
 const slotsByDay = computed(() => {
   const slots = profile.value?.availability_slots ?? []
+  const now = Date.now()
   const groups = new Map<string, { dayLabel: string; slots: AvailabilitySlot[] }>()
   for (const slot of slots) {
     const dt = new Date(slot.start_at)
-    if (Number.isNaN(dt.getTime())) continue
+    if (Number.isNaN(dt.getTime()) || dt.getTime() <= now) continue
     const dayKey = new Intl.DateTimeFormat('en-CA', { timeZone: userTimezone.value }).format(dt)
     const dayLabel = new Intl.DateTimeFormat(locale.value === 'fa' ? 'fa-IR' : 'en-US', {
       weekday: 'long',
@@ -149,7 +150,10 @@ async function handleBook(): Promise<void> {
   bookingSuccess.value = false
 
   if (!selectedSlot.value) {
-    const firstAvailable = (profile.value.availability_slots ?? []).find((s) => !s.is_booked)
+    const now = Date.now()
+    const firstAvailable = (profile.value.availability_slots ?? []).find(
+      (s) => !s.is_booked && Date.parse(s.start_at) > now,
+    )
     if (firstAvailable) {
       selectedSlotId.value = firstAvailable.id
     } else {
@@ -195,7 +199,10 @@ async function load(): Promise<void> {
 
   try {
     profile.value = await fetchInstructor(instructorId.value)
-    const firstFree = (profile.value.availability_slots ?? []).find((s) => !s.is_booked)
+    const now = Date.now()
+    const firstFree = (profile.value.availability_slots ?? []).find(
+      (s) => !s.is_booked && Date.parse(s.start_at) > now,
+    )
     if (firstFree) {
       selectedSlotId.value = firstFree.id
     }

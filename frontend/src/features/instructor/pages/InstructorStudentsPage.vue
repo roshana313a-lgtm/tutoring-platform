@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import {
@@ -124,8 +124,19 @@ function goEvaluate(studentId: string): void {
   void router.push({ name: 'dashboard-evaluations', query: { studentId } })
 }
 
+function handleEscape(event: KeyboardEvent): void {
+  if (event.key === 'Escape' && selectedStudent.value) {
+    selectedStudent.value = null
+  }
+}
+
 onMounted(() => {
+  window.addEventListener('keydown', handleEscape)
   void load()
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleEscape)
 })
 </script>
 
@@ -217,7 +228,13 @@ onMounted(() => {
 
     <!-- Student Dossier & Messaging Modal -->
     <div v-if="selectedStudent" class="modal-backdrop" @click.self="selectedStudent = null">
-      <div class="dossier-modal" data-test="student-dossier-modal">
+      <div
+        class="dossier-modal"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="t('instructor.students.dossier.title', { name: selectedStudent.full_name })"
+        data-test="student-dossier-modal"
+      >
         <header class="modal-header">
           <div>
             <h3>{{ t('instructor.students.dossier.title', { name: selectedStudent.full_name }) }}</h3>
@@ -226,7 +243,12 @@ onMounted(() => {
               {{ t(`profile.levels.${selectedStudent.current_level}`) }} ({{ selectedStudent.cefr_level }})
             </p>
           </div>
-          <button type="button" class="close-btn" @click="selectedStudent = null">
+          <button
+            type="button"
+            class="close-btn"
+            :aria-label="t('common.close')"
+            @click="selectedStudent = null"
+          >
             <X :size="18" />
           </button>
         </header>

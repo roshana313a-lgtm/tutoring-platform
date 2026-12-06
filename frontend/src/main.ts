@@ -12,10 +12,12 @@ const pinia = createPinia()
 
 app.use(pinia)
 app.use(i18n)
-app.use(router)
 
 // `index.html` ships the Persian defaults; the saved preference wins on boot.
 applyDocumentLocale(i18n.global.locale.value as AppLocale)
 
 const auth = useAuthStore(pinia)
-void auth.hydrate().finally(() => app.mount('#app'))
+void auth.hydrate().finally(() => {
+  app.use(router)
+  app.mount('#app')
+})

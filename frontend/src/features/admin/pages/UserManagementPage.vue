@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   LoaderCircle,
@@ -226,8 +226,19 @@ async function submitCreateAdmin(): Promise<void> {
   }
 }
 
+function handleEscape(event: KeyboardEvent): void {
+  if (event.key !== 'Escape') return
+  if (editingUser.value) editingUser.value = null
+  else if (showCreateAdmin.value) showCreateAdmin.value = false
+}
+
 onMounted(() => {
+  window.addEventListener('keydown', handleEscape)
   void load(false)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleEscape)
 })
 </script>
 
@@ -408,7 +419,12 @@ onMounted(() => {
       <form class="modal-card" @submit.prevent="submitCreateAdmin">
         <header class="modal-head">
           <h3>ایجاد حساب مدیر جدید</h3>
-          <button type="button" class="close-btn" @click="showCreateAdmin = false">
+          <button
+            type="button"
+            class="close-btn"
+            :aria-label="t('common.close')"
+            @click="showCreateAdmin = false"
+          >
             <X :size="16" />
           </button>
         </header>
@@ -454,7 +470,12 @@ onMounted(() => {
             <p class="eyebrow">ویرایش مشخصات کاربر</p>
             <h3>{{ editingUser.email }}</h3>
           </div>
-          <button type="button" class="close-btn" @click="editingUser = null">
+          <button
+            type="button"
+            class="close-btn"
+            :aria-label="t('common.close')"
+            @click="editingUser = null"
+          >
             <X :size="16" />
           </button>
         </header>

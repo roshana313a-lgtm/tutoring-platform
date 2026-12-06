@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   AlertTriangle,
@@ -39,7 +39,9 @@ const submitting = ref(false)
 
 const counts = computed(() => ({
   all: items.value.length,
-  pending: items.value.filter((i) => i.status === 'published').length,
+  pending: items.value.filter(
+    (i) => i.status === 'published' || i.status === 'returned_for_revision',
+  ).length,
   submitted: items.value.filter((i) => i.status === 'submitted' || i.status === 'late_submitted')
     .length,
   graded: items.value.filter((i) => i.status === 'graded').length,
@@ -48,7 +50,11 @@ const counts = computed(() => ({
 
 const filteredItems = computed(() => {
   if (activeTab.value === 'all') return items.value
-  if (activeTab.value === 'pending') return items.value.filter((i) => i.status === 'published')
+  if (activeTab.value === 'pending') {
+    return items.value.filter(
+      (i) => i.status === 'published' || i.status === 'returned_for_revision',
+    )
+  }
   if (activeTab.value === 'submitted') {
     return items.value.filter((i) => i.status === 'submitted' || i.status === 'late_submitted')
   }
@@ -105,8 +111,19 @@ async function load(): Promise<void> {
   }
 }
 
+function handleEscape(event: KeyboardEvent): void {
+  if (event.key === 'Escape' && selectedHomework.value) {
+    selectedHomework.value = null
+  }
+}
+
 onMounted(() => {
+  window.addEventListener('keydown', handleEscape)
   void load()
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleEscape)
 })
 </script>
 
@@ -196,10 +213,21 @@ onMounted(() => {
 
     <!-- Detail & Submission Modal -->
     <div v-if="selectedHomework" class="modal-backdrop" @click.self="selectedHomework = null">
-      <div class="modal-card" data-test="homework-modal">
+      <div
+        class="modal-card"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="selectedHomework.title"
+        data-test="homework-modal"
+      >
         <header class="modal-header">
           <h3>{{ selectedHomework.title }}</h3>
-          <button type="button" class="icon-close" @click="selectedHomework = null">
+          <button
+            type="button"
+            class="icon-close"
+            :aria-label="t('common.close')"
+            @click="selectedHomework = null"
+          >
             <X :size="18" />
           </button>
         </header>
@@ -213,19 +241,36 @@ onMounted(() => {
           </span>
         </div>
 
-        <div v-if="selectedHomework.status === 'graded'" class="feedback-box">
+        <div
+          v-if="
+            selectedHomework.status === 'graded' ||
+            selectedHomework.status === 'returned_for_revision'
+          "
+          class="feedback-box"
+          :class="{ 'is-revision': selectedHomework.status === 'returned_for_revision' }"
+          data-test="homework-feedback-box"
+        >
           <div class="feedback-head">
-            <CheckCircle2 :size="18" />
+            <AlertTriangle v-if="selectedHomework.status === 'returned_for_revision'" :size="18" />
+            <CheckCircle2 v-else :size="18" />
             <strong>
               {{
-                t('student.homework.gradeLabel', {
-                  grade: formatNumber(selectedHomework.grade ?? 0, locale),
-                  max: formatNumber(selectedHomework.max_grade, locale),
-                })
+                selectedHomework.status === 'returned_for_revision'
+                  ? t('student.homework.status.returned_for_revision')
+                  : t('student.homework.gradeLabel', {
+                      grade: formatNumber(selectedHomework.grade ?? 0, locale),
+                      max: formatNumber(selectedHomework.max_grade, locale),
+                    })
               }}
             </strong>
           </div>
-          <p class="feedback-label">{{ t('student.homework.feedbackTitle') }}</p>
+          <p class="feedback-label">
+            {{
+              selectedHomework.status === 'returned_for_revision'
+                ? t('student.homework.revisionFeedbackTitle')
+                : t('student.homework.feedbackTitle')
+            }}
+          </p>
           <p>{{ selectedHomework.feedback }}</p>
         </div>
 
@@ -577,6 +622,12 @@ onMounted(() => {
   background: #f0fdf4;
   color: #166534;
   font-size: var(--font-size-xs);
+}
+
+.feedback-box.is-revision {
+  border-color: rgba(217, 119, 6, 0.35);
+  background: #fffbeb;
+  color: #92400e;
 }
 
 .feedback-head {

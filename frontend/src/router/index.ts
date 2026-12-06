@@ -8,7 +8,6 @@ import { authGuard } from './guards'
 const StudentDashboard = () => import('../features/dashboard/pages/StudentDashboard.vue')
 const InstructorDashboard = () => import('../features/dashboard/pages/InstructorDashboard.vue')
 const AdminDashboard = () => import('../features/dashboard/pages/AdminDashboard.vue')
-const PlaceholderPage = () => import('../features/dashboard/pages/PlaceholderPage.vue')
 const ClassesRouteView = () => import('../features/dashboard/pages/ClassesRouteView.vue')
 const StudentHomeworkPage = () => import('../features/student/pages/StudentHomeworkPage.vue')
 const StudentProgressPage = () => import('../features/student/pages/StudentProgressPage.vue')
@@ -53,31 +52,31 @@ export const routes: RouteRecordRaw[] = [
         path: 'student',
         name: 'dashboard-student',
         component: StudentDashboard,
-        meta: { title: 'nav.titles.student' },
+        meta: { title: 'nav.titles.student', roles: ['student'] },
       },
       {
         path: 'instructor',
         name: 'dashboard-instructor',
         component: InstructorDashboard,
-        meta: { title: 'nav.titles.instructor' },
+        meta: { title: 'nav.titles.instructor', roles: ['instructor'] },
       },
       {
         path: 'admin',
         name: 'dashboard-admin',
         component: AdminDashboard,
-        meta: { title: 'nav.titles.admin' },
+        meta: { title: 'nav.titles.admin', roles: ['admin'] },
       },
       {
         path: 'admin/users',
         name: 'dashboard-admin-users',
         component: UserManagementPage,
-        meta: { title: 'nav.titles.users' },
+        meta: { title: 'nav.titles.users', roles: ['admin'] },
       },
       {
         path: 'admin/settings',
         name: 'dashboard-admin-settings',
         component: AdminSettingsPage,
-        meta: { title: 'nav.titles.settings' },
+        meta: { title: 'nav.titles.settings', roles: ['admin'] },
       },
       {
         // Legacy path kept as a redirect so older links keep working.
@@ -95,67 +94,74 @@ export const routes: RouteRecordRaw[] = [
         path: 'student/discover',
         name: 'dashboard-student-discover',
         component: InstructorDiscoveryPage,
-        meta: { title: 'nav.titles.instructorSearch' },
+        meta: { title: 'nav.titles.instructorSearch', roles: ['student'] },
       },
       {
         path: 'student/discover/:id',
         name: 'dashboard-student-discover-detail',
         component: InstructorDetailPage,
-        meta: { title: 'nav.titles.instructorSearch' },
+        meta: { title: 'nav.titles.instructorSearch', roles: ['student'] },
+      },
+      {
+        path: 'student/classes',
+        redirect: { name: 'dashboard-classes' },
+      },
+      {
+        path: 'instructor/classes',
+        redirect: { name: 'dashboard-classes' },
       },
       {
         path: 'classes',
         name: 'dashboard-classes',
         component: ClassesRouteView,
-        meta: { title: 'nav.titles.classes' },
+        meta: { title: 'nav.titles.classes', roles: ['student', 'instructor'] },
       },
       {
         path: 'homework',
         name: 'dashboard-homework',
         component: StudentHomeworkPage,
-        meta: { title: 'nav.titles.homework' },
+        meta: { title: 'nav.titles.homework', roles: ['student'] },
       },
       {
         path: 'progress',
         name: 'dashboard-progress',
         component: StudentProgressPage,
-        meta: { title: 'nav.titles.progress' },
+        meta: { title: 'nav.titles.progress', roles: ['student'] },
       },
       {
         path: 'students',
         name: 'dashboard-students',
         component: InstructorStudentsPage,
-        meta: { title: 'nav.titles.students' },
+        meta: { title: 'nav.titles.students', roles: ['instructor'] },
       },
       {
         path: 'homework/new',
         name: 'dashboard-homework-new',
         component: InstructorHomeworkPage,
-        meta: { title: 'nav.titles.homeworkNew' },
+        meta: { title: 'nav.titles.homeworkNew', roles: ['instructor'] },
       },
       {
         path: 'evaluations',
         name: 'dashboard-evaluations',
         component: InstructorEvaluationsPage,
-        meta: { title: 'nav.titles.evaluations' },
+        meta: { title: 'nav.titles.evaluations', roles: ['instructor'] },
       },
       {
         path: 'manage-instructors',
         name: 'dashboard-manage-instructors',
         component: ManageInstructorsPage,
-        meta: { title: 'nav.titles.manageInstructors' },
+        meta: { title: 'nav.titles.manageInstructors', roles: ['admin'] },
       },
       {
         path: 'users',
         name: 'dashboard-users',
-        component: PlaceholderPage,
-        meta: { title: 'nav.titles.users' },
+        redirect: { name: 'dashboard-admin-users' },
       },
       {
         path: 'quality',
         name: 'dashboard-quality',
         component: ServiceQualityPage,
-        meta: { title: 'nav.titles.quality' },
+        meta: { title: 'nav.titles.quality', roles: ['admin'] },
       },
       {
         // The admin area deep-links to its own quality path; keep both forms working.
@@ -163,22 +169,28 @@ export const routes: RouteRecordRaw[] = [
         redirect: { name: 'dashboard-quality' },
       },
       {
+        path: 'complaints',
+        redirect: { name: 'dashboard-admin-complaints' },
+      },
+      {
         path: 'admin/complaints',
         name: 'dashboard-admin-complaints',
         component: ComplaintsPage,
-        meta: { title: 'nav.titles.complaints' },
+        meta: { title: 'nav.titles.complaints', roles: ['admin'] },
       },
       {
         path: 'support',
         name: 'dashboard-support',
         component: SupportPage,
-        meta: { title: 'nav.titles.support' },
+        meta: { title: 'nav.titles.support', roles: ['student', 'instructor'] },
       },
       {
         path: 'settings',
         name: 'dashboard-settings',
-        component: PlaceholderPage,
-        meta: { title: 'nav.titles.settings' },
+        redirect: () =>
+          useAuthStore().user?.role === 'admin'
+            ? { name: 'dashboard-admin-settings' }
+            : { name: 'profile' },
       },
     ],
   },
@@ -195,9 +207,30 @@ export const routes: RouteRecordRaw[] = [
       },
     ],
   },
+  {
+    path: '/:pathMatch(.*)*',
+    redirect: '/dashboard',
+  },
 ]
 
-export default createRouter({
+const router = createRouter({
   history: createWebHistory(),
   routes,
 })
+
+router.beforeEach((to) => {
+  const auth = useAuthStore()
+  const allowedRoles = to.meta?.roles
+  if (
+    auth.isAuthenticated &&
+    auth.user &&
+    Array.isArray(allowedRoles) &&
+    allowedRoles.length > 0 &&
+    !allowedRoles.includes(auth.user.role)
+  ) {
+    return { name: dashboardRouteName(auth.user.role) }
+  }
+  return true
+})
+
+export default router

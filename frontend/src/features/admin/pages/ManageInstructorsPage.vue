@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import {
@@ -205,7 +205,20 @@ function toggleSuspension(instructor: User): Promise<void> {
   )
 }
 
-onMounted(load)
+function handleEscape(event: KeyboardEvent): void {
+  if (event.key === 'Escape' && inspectedInstructor.value) {
+    closeDrawer()
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', handleEscape)
+  void load()
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleEscape)
+})
 </script>
 
 <template>

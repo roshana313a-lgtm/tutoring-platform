@@ -303,10 +303,17 @@ onMounted(() => {
     <template v-else-if="activeTab === 'assessments'">
       <section class="panel-card">
         <h3>{{ t('instructor.evaluations.newEvalTitle') }}</h3>
+        <div v-if="students.length === 0" class="empty-roster-banner" data-test="eval-no-students">
+          <AlertCircle :size="16" />
+          <span>{{ t('instructor.evaluations.noStudentsBanner') }}</span>
+          <RouterLink :to="{ name: 'dashboard-classes' }" class="btn secondary">
+            {{ t('instructor.evaluations.noStudentsCta') }}
+          </RouterLink>
+        </div>
         <form class="form-grid" @submit.prevent="handleCreateEvaluation">
           <label class="field">
             <span>{{ t('instructor.evaluations.studentLabel') }}</span>
-            <select v-model="evalStudentId" data-test="eval-student-select">
+            <select v-model="evalStudentId" :disabled="students.length === 0" data-test="eval-student-select">
               <option v-for="s in students" :key="s.id" :value="s.id">
                 {{ s.full_name }}
               </option>
@@ -378,7 +385,7 @@ onMounted(() => {
               type="submit"
               class="btn primary"
               data-test="submit-eval-btn"
-              :disabled="evalSaving"
+              :disabled="evalSaving || students.length === 0"
             >
               <CheckCircle2 :size="15" />
               {{ t('instructor.evaluations.submitEval') }}
@@ -420,10 +427,17 @@ onMounted(() => {
     <template v-else-if="activeTab === 'weakAreas'">
       <section class="panel-card">
         <h3>{{ t('instructor.evaluations.weakFormTitle') }}</h3>
+        <div v-if="students.length === 0" class="empty-roster-banner" data-test="weak-no-students">
+          <AlertCircle :size="16" />
+          <span>{{ t('instructor.evaluations.noStudentsBanner') }}</span>
+          <RouterLink :to="{ name: 'dashboard-classes' }" class="btn secondary">
+            {{ t('instructor.evaluations.noStudentsCta') }}
+          </RouterLink>
+        </div>
         <form class="form-grid" @submit.prevent="handleCreateWeakArea">
           <label class="field">
             <span>{{ t('instructor.evaluations.studentLabel') }}</span>
-            <select v-model="weakStudentId" data-test="weak-student-select">
+            <select v-model="weakStudentId" :disabled="students.length === 0" data-test="weak-student-select">
               <option v-for="s in students" :key="s.id" :value="s.id">
                 {{ s.full_name }}
               </option>
@@ -481,7 +495,7 @@ onMounted(() => {
               type="submit"
               class="btn primary"
               data-test="submit-weak-btn"
-              :disabled="weakSaving"
+              :disabled="weakSaving || students.length === 0"
             >
               {{ t('instructor.evaluations.submitWeak') }}
             </button>
@@ -985,5 +999,23 @@ onMounted(() => {
   .span-2 {
     grid-column: span 1;
   }
+}
+
+.empty-roster-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+}
+
+.empty-roster-banner .btn {
+  margin-inline-start: auto;
+  text-decoration: none;
 }
 </style>

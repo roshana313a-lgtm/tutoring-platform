@@ -102,11 +102,22 @@
     "accountType": "Account type",
     "showPassword": "Show password",
     "hidePassword": "Hide password",
-    "dismissBanner": "Dismiss message"
+    "dismissBanner": "Dismiss message",
+    "socialUnavailable": "Google/Apple SSO is disabled in institute-managed mode. Please sign in with your email and password.",
+    "forgotModal": {
+      "title": "Reset your password",
+      "subtitle": "Enter your account email to submit a password recovery request.",
+      "emailLabel": "Registered email",
+      "submit": "Send recovery request",
+      "sending": "Sending…",
+      "success": "If an account matches this email, recovery instructions have been dispatched.",
+      "close": "Close"
+    }
   },
   "validation": {
     "email": "Enter a valid email address",
     "passwordMin": "Password must be at least 8 characters",
+    "passwordMismatch": "Passwords do not match",
     "roleRequired": "Select Student or Instructor",
     "fullNameRequired": "Please enter your full name",
     "fullNameMax": "Name cannot be longer than 255 characters",
@@ -405,7 +416,30 @@
         "suspended": "Suspended users",
         "suspendedHint": "Accounts blocked by an admin"
       },
-      "note": "Classes and satisfaction scores are calculated here once the classes and evaluations modules are enabled; until then a zero means the database has no records."
+      "note": "Classes and satisfaction scores are calculated here once the classes and evaluations modules are enabled; until then a zero means the database has no records.",
+      "bookingStatus": {
+        "confirmed": "Confirmed",
+        "rescheduled": "Rescheduled",
+        "completed": "Completed",
+        "cancelled_by_student": "Cancelled by student",
+        "cancelled_by_instructor": "Cancelled by instructor",
+        "cancelled_by_admin": "Cancelled by admin",
+        "no_show_student": "Student no-show",
+        "no_show_instructor": "Instructor no-show"
+      },
+      "modStatus": {
+        "published": "Published",
+        "hidden": "Hidden",
+        "rejected": "Rejected",
+        "pending": "Pending review",
+        "approved": "Approved"
+      },
+      "healthStatus": {
+        "ok": "Healthy (online)",
+        "degraded": "Degraded",
+        "sandbox": "Sandbox",
+        "live": "Live"
+      }
     },
     "settings": {
       "eyebrow": "Institute settings",
@@ -655,7 +689,12 @@
         "ready": "Ready to join",
         "in_progress": "In progress",
         "completed": "Completed",
-        "cancelled": "Cancelled"
+        "cancelled": "Cancelled",
+        "cancelled_by_student": "Cancelled by you",
+        "cancelled_by_instructor": "Cancelled by instructor",
+        "cancelled_by_admin": "Cancelled by admin",
+        "no_show_student": "Student no-show",
+        "no_show_instructor": "Instructor no-show"
       },
       "attendance": {
         "pending": "Pending",
@@ -670,7 +709,15 @@
         "cancel": "Cancel class",
         "materials": "Materials & recording",
         "review": "Leave review",
-        "dispute": "Dispute attendance"
+        "dispute": "Dispute attendance",
+        "messageInstructor": "Message instructor"
+      },
+      "messageModal": {
+        "title": "Direct conversation with {name}",
+        "empty": "No messages yet in this conversation.",
+        "placeholder": "Write a message to your instructor…",
+        "send": "Send message",
+        "sent": "Message sent to instructor."
       },
       "preJoinModal": {
         "title": "Pre-join device check",
@@ -741,6 +788,7 @@
         "submitted": "Submitted",
         "late_submitted": "Late submitted",
         "graded": "Graded",
+        "returned_for_revision": "Needs revision",
         "overdue": "Overdue"
       },
       "empty": "No homework items in this tab.",
@@ -755,6 +803,7 @@
       "submitBtn": "Submit homework",
       "submittedSuccess": "Homework submitted successfully.",
       "feedbackTitle": "Instructor feedback",
+      "revisionFeedbackTitle": "Revision requested by instructor (edit and resubmit below)",
       "lateNotice": "Deadline has passed; your submission will be marked as late."
     },
     "progress": {
@@ -1066,6 +1115,8 @@
         "reviews": "Reviews, earnings & CSV export"
       },
       "newEvalTitle": "Record post-class evaluation",
+      "noStudentsBanner": "No students are enrolled in your classes yet. Once a student books a session, they will appear here.",
+      "noStudentsCta": "Manage classes & availability",
       "studentLabel": "Student",
       "evalTitle": "Evaluation title",
       "evalTitlePlaceholder": "e.g. Monthly IELTS Progress Check",

@@ -3,12 +3,22 @@ import { http } from '../../../shared/api/http'
 export type BookingStatus =
   | 'confirmed'
   | 'cancelled_by_student'
+  | 'cancelled_by_instructor'
+  | 'cancelled_by_admin'
+  | 'no_show_student'
+  | 'no_show_instructor'
   | 'rescheduled'
   | 'completed'
 
 export type SessionStatus = 'scheduled' | 'ready' | 'in_progress' | 'completed' | 'cancelled'
 export type AttendanceStatus = 'pending' | 'present' | 'late' | 'absent' | 'excused'
-export type HomeworkStatus = 'published' | 'submitted' | 'late_submitted' | 'graded' | 'overdue'
+export type HomeworkStatus =
+  | 'published'
+  | 'submitted'
+  | 'late_submitted'
+  | 'graded'
+  | 'returned_for_revision'
+  | 'overdue'
 export type SkillKey =
   | 'speaking'
   | 'listening'
@@ -137,6 +147,16 @@ export interface NotificationItem {
   created_at: string
 }
 
+export interface StudentClassMessage {
+  id: string
+  instructor_id: string
+  student_id: string
+  sender_id: string
+  sender_role: 'student' | 'instructor'
+  body: string
+  created_at: string
+}
+
 export function fetchStudentBookings(): Promise<StudentBooking[]> {
   return http.get<StudentBooking[]>('/api/v1/student/bookings')
 }
@@ -234,4 +254,22 @@ export function markNotificationRead(id: string): Promise<NotificationItem> {
 
 export function markAllNotificationsRead(): Promise<{ ok: boolean }> {
   return http.post<{ ok: boolean }>('/api/v1/notifications/read-all', {})
+}
+
+export function fetchStudentInstructorMessages(
+  instructorId: string,
+): Promise<StudentClassMessage[]> {
+  return http.get<StudentClassMessage[]>(
+    `/api/v1/student/instructors/${encodeURIComponent(instructorId)}/messages`,
+  )
+}
+
+export function sendStudentInstructorMessage(
+  instructorId: string,
+  body: string,
+): Promise<StudentClassMessage> {
+  return http.post<StudentClassMessage>(
+    `/api/v1/student/instructors/${encodeURIComponent(instructorId)}/messages`,
+    { body },
+  )
 }

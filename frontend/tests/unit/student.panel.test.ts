@@ -205,8 +205,8 @@ describe('Instructor comparison & slot booking', () => {
       availability_slots: [
         {
           id: 'slot-1',
-          start_at: '2026-12-03T10:00:00Z',
-          end_at: '2026-12-03T11:00:00Z',
+          start_at: new Date(Date.now() + 86_400_000).toISOString(),
+          end_at: new Date(Date.now() + 90_000_000).toISOString(),
           is_booked: false,
         },
       ],

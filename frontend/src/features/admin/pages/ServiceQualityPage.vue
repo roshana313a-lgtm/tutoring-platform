@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   Activity,
@@ -130,6 +130,16 @@ async function load(): Promise<void> {
   } finally {
     loading.value = false
   }
+
+  try {
+    const rows = await fetchAdminBookings()
+    if (Array.isArray(rows)) {
+      bookings.value = rows
+      tabLoaded.bookings = true
+    }
+  } catch {
+    // Non-blocking preload; explicit tab selection surfaces tabError if needed.
+  }
 }
 
 async function selectTab(tab: QualityTab): Promise<void> {
@@ -243,7 +253,22 @@ async function handleCsvExport(kind: 'users' | 'bookings' | 'audit' | 'revenue')
   }
 }
 
-onMounted(load)
+function handleEscape(event: KeyboardEvent): void {
+  if (event.key !== 'Escape') return
+  if (moderatingReview.value) moderatingReview.value = null
+  else if (historyModalBooking.value) historyModalBooking.value = null
+  else if (cancelModalBooking.value) cancelModalBooking.value = null
+  else if (attendanceModalBooking.value) attendanceModalBooking.value = null
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', handleEscape)
+  void load()
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleEscape)
+})
 </script>
 
 <template>
@@ -370,9 +395,9 @@ onMounted(load)
                 <td>{{ b.student_name }}</td>
                 <td>{{ b.instructor_name }}</td>
                 <td class="tabular">{{ formatDate(b.start_at, locale) }}</td>
-                <td>{{ b.status }}</td>
+                <td>{{ t(`admin.quality.bookingStatus.${b.status}`) }}</td>
                 <td>
-                  <span class="att-badge">{{ b.attendance }}</span>
+                  <span class="att-badge">{{ t(`student.classes.attendance.${b.attendance}`) }}</span>
                   <div v-if="b.attendance_dispute_reason" class="dispute-note">
                     اعتراض: {{ b.attendance_dispute_reason }}
                   </div>
@@ -424,12 +449,12 @@ onMounted(load)
                 <span class="rating-pill tabular">★ {{ rev.rating }} / 5</span>
               </div>
               <span class="mod-chip" :class="`mod-${rev.moderation_status}`">
-                {{ rev.moderation_status }}
+                {{ t(`admin.quality.modStatus.${rev.moderation_status}`) }}
               </span>
             </div>
             <p class="review-comment">{{ rev.comment }}</p>
             <p v-if="rev.moderation_request" class="dispute-note">
-              درخواست بازبینی مدرس ({{ rev.moderation_request.status }}): {{ rev.moderation_request.reason }}
+              درخواست بازبینی مدرس ({{ t(`admin.quality.modStatus.${rev.moderation_request.status}`) }}): {{ rev.moderation_request.reason }}
             </p>
             <p v-if="rev.moderation_reason" class="muted-small">
               دلیل تصمیم مدیر: {{ rev.moderation_reason }}
@@ -517,7 +542,10 @@ onMounted(load)
         <div class="summary-grid">
           <div class="summary-box">
             <span>وضعیت سرویس</span>
-            <strong>{{ healthDiagnostics.status }} ({{ healthDiagnostics.uptime_seconds }}s)</strong>
+            <strong>
+              {{ t(`admin.quality.healthStatus.${healthDiagnostics.status === 'ok' ? 'ok' : 'degraded'}`) }}
+              ({{ formatNumber(healthDiagnostics.uptime_seconds, locale) }}s)
+            </strong>
           </div>
           <div class="summary-box">
             <span>تنظیمات SMTP</span>
@@ -527,7 +555,7 @@ onMounted(load)
             <span>درگاه پرداخت</span>
             <strong>
               {{ healthDiagnostics.payment_provider }}
-              ({{ healthDiagnostics.payment_sandbox_mode ? 'Sandbox' : 'Live' }})
+              ({{ t(healthDiagnostics.payment_sandbox_mode ? 'admin.quality.healthStatus.sandbox' : 'admin.quality.healthStatus.live') }})
             </strong>
           </div>
           <div class="summary-box">
@@ -545,7 +573,12 @@ onMounted(load)
       <form class="modal-card" @submit.prevent="submitAttendanceCorrection">
         <header class="modal-head">
           <h3>اصلاح وضعیت حضور و غیاب</h3>
-          <button type="button" class="close-btn" @click="attendanceModalBooking = null">
+          <button
+            type="button"
+            class="close-btn"
+            :aria-label="t('common.close')"
+            @click="attendanceModalBooking = null"
+          >
             <X :size="16" />
           </button>
         </header>
@@ -579,7 +612,12 @@ onMounted(load)
       <form class="modal-card" @submit.prevent="submitAdminCancel">
         <header class="modal-head">
           <h3>لغو جلسه توسط مدیر</h3>
-          <button type="button" class="close-btn" @click="cancelModalBooking = null">
+          <button
+            type="button"
+            class="close-btn"
+            :aria-label="t('common.close')"
+            @click="cancelModalBooking = null"
+          >
             <X :size="16" />
           </button>
         </header>
@@ -601,7 +639,12 @@ onMounted(load)
       <div class="modal-card">
         <header class="modal-head">
           <h3>تاریخچه تغییرات جلسه</h3>
-          <button type="button" class="close-btn" @click="historyModalBooking = null">
+          <button
+            type="button"
+            class="close-btn"
+            :aria-label="t('common.close')"
+            @click="historyModalBooking = null"
+          >
             <X :size="16" />
           </button>
         </header>
@@ -620,7 +663,12 @@ onMounted(load)
       <form class="modal-card" @submit.prevent="submitReviewModeration">
         <header class="modal-head">
           <h3>ثبت تصمیم بازبینی نظر</h3>
-          <button type="button" class="close-btn" @click="moderatingReview = null">
+          <button
+            type="button"
+            class="close-btn"
+            :aria-label="t('common.close')"
+            @click="moderatingReview = null"
+          >
             <X :size="16" />
           </button>
         </header>

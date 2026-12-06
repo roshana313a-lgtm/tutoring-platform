@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useField, useForm } from 'vee-validate'
 import { toTypedSchema } from '@vee-validate/zod'
@@ -9,7 +9,7 @@ import { z } from 'zod'
 import BaseBanner from '../components/BaseBanner.vue'
 import BaseButton from '../components/BaseButton.vue'
 import BaseInput from '../components/BaseInput.vue'
-import { ApiError } from '../../../shared/api/http'
+import { ApiError, http } from '../../../shared/api/http'
 import { useAuthStore } from '../stores/useAuthStore'
 import { authErrorMessage } from '../utils/authErrorMessage'
 import { dashboardLocation } from '../../dashboard/roleDashboard'
@@ -33,10 +33,64 @@ const formError = ref('')
 const successMessage = ref('')
 const submitting = ref(false)
 const rememberMe = ref(false)
+const socialNotice = ref('')
+
+const forgotOpen = ref(false)
+const forgotEmail = ref('')
+const forgotSubmitting = ref(false)
+const forgotError = ref('')
+const forgotSuccess = ref('')
+
+function showSocialNotice(): void {
+  socialNotice.value = t('auth.socialUnavailable')
+}
+
+function openForgotModal(): void {
+  forgotEmail.value = email.value || ''
+  forgotError.value = ''
+  forgotSuccess.value = ''
+  forgotOpen.value = true
+}
+
+async function submitForgotPassword(): Promise<void> {
+  forgotError.value = ''
+  forgotSuccess.value = ''
+  const parsed = z.string().email().safeParse(forgotEmail.value.trim())
+  if (!parsed.success) {
+    forgotError.value = t('validation.email')
+    return
+  }
+  forgotSubmitting.value = true
+  try {
+    await http.post<{ ok: boolean; message: string }>('/api/v1/auth/forgot-password', {
+      email: parsed.data,
+    })
+    forgotSuccess.value = t('auth.forgotModal.success')
+  } catch {
+    forgotError.value = t('errors.network')
+  } finally {
+    forgotSubmitting.value = false
+  }
+}
+
+function handleEscape(event: KeyboardEvent): void {
+  if (event.key === 'Escape' && forgotOpen.value) {
+    forgotOpen.value = false
+  }
+}
+
+onMounted(() => {
+  if (typeof window !== 'undefined') window.addEventListener('keydown', handleEscape)
+})
+
+onBeforeUnmount(() => {
+  if (typeof window !== 'undefined') window.removeEventListener('keydown', handleEscape)
+})
 
 const onSubmit = handleSubmit(async (values) => {
   formError.value = ''
   successMessage.value = ''
+  socialNotice.value = ''
   submitting.value = true
 
   try {
@@ -107,7 +161,14 @@ const onSubmit = handleSubmit(async (values) => {
           <input v-model="rememberMe" type="checkbox" />
           <span>{{ t('auth.remember') }}</span>
         </label>
-        <span class="text-link">{{ t('auth.forgot') }}</span>
+        <button
+          type="button"
+          class="text-link link-btn"
+          data-test="forgot-password-btn"
+          @click="openForgotModal"
+        >
+          {{ t('auth.forgot') }}
+        </button>
       </div>
 
       <BaseButton type="submit" :loading="submitting">
@@ -117,7 +178,12 @@ const onSubmit = handleSubmit(async (values) => {
       <div class="divider"><span>{{ t('common.or') }}</span></div>
 
       <div class="social-buttons">
-        <button type="button" class="social-button" :aria-label="t('auth.loginWithGoogle')">
+        <button
+          type="button"
+          class="social-button"
+          :aria-label="t('auth.loginWithGoogle')"
+          @click="showSocialNotice"
+        >
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
             <path
               fill="#4285F4"
@@ -139,7 +205,12 @@ const onSubmit = handleSubmit(async (values) => {
           <span>Google</span>
         </button>
 
-        <button type="button" class="social-button" :aria-label="t('auth.loginWithApple')">
+        <button
+          type="button"
+          class="social-button"
+          :aria-label="t('auth.loginWithApple')"
+          @click="showSocialNotice"
+        >
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
             <path
               fill="currentColor"
@@ -150,11 +221,64 @@ const onSubmit = handleSubmit(async (values) => {
         </button>
       </div>
 
+      <p v-if="socialNotice" class="social-notice" role="status" data-test="social-notice">
+        {{ socialNotice }}
+      </p>
+
       <p class="auth-link">
         <span>{{ t('auth.noAccount') }}</span>
         <RouterLink to="/register">{{ t('auth.goRegister') }}</RouterLink>
       </p>
     </form>
+
+    <div
+      v-if="forgotOpen"
+      class="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      data-test="forgot-password-modal"
+      @click.self="forgotOpen = false"
+    >
+      <form class="modal-card" @submit.prevent="submitForgotPassword">
+        <header class="modal-head">
+          <h3>{{ t('auth.forgotModal.title') }}</h3>
+          <button
+            type="button"
+            class="close-btn"
+            :aria-label="t('auth.forgotModal.close')"
+            @click="forgotOpen = false"
+          >
+            ×
+          </button>
+        </header>
+        <p class="modal-sub">{{ t('auth.forgotModal.subtitle') }}</p>
+
+        <BaseBanner v-if="forgotSuccess" variant="success" :message="forgotSuccess" />
+        <BaseBanner v-if="forgotError" variant="error" :message="forgotError" />
+
+        <BaseInput
+          v-model="forgotEmail"
+          :label="t('auth.forgotModal.emailLabel')"
+          name="forgotEmail"
+          type="email"
+          autocomplete="email"
+        />
+
+        <div class="modal-actions">
+          <button type="button" class="social-button" @click="forgotOpen = false">
+            {{ t('auth.forgotModal.close') }}
+          </button>
+          <button
+            type="submit"
+            class="primary-submit"
+            :disabled="forgotSubmitting"
+            data-test="forgot-submit-btn"
+          >
+            {{ forgotSubmitting ? t('auth.forgotModal.sending') : t('auth.forgotModal.submit') }}
+          </button>
+        </div>
+      </form>
+    </div>
   </main>
 </template>
 
@@ -305,6 +429,17 @@ const onSubmit = handleSubmit(async (values) => {
   font-weight: 500;
 }
 
+.link-btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.link-btn:hover {
+  text-decoration: underline;
+}
+
 .divider {
   display: flex;
   align-items: center;
@@ -365,6 +500,93 @@ const onSubmit = handleSubmit(async (values) => {
 
 .auth-link a {
   font-weight: 600;
+}
+
+.social-notice {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  line-height: 1.6;
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(15, 23, 42, 0.45);
+}
+
+.modal-card {
+  width: min(420px, 100%);
+  padding: 24px;
+  border-radius: var(--radius-lg);
+  background: var(--card-bg);
+  box-shadow: var(--shadow-hover);
+  text-align: right;
+}
+
+.modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.modal-head h3 {
+  margin: 0;
+  font-size: 1.05rem;
+  color: var(--primary);
+}
+
+.modal-sub {
+  margin: 0 0 14px;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+.close-btn {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 1.1rem;
+  cursor: pointer;
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.primary-submit {
+  height: 44px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--primary);
+  color: #fff;
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.primary-submit:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 @media (max-width: 480px) {

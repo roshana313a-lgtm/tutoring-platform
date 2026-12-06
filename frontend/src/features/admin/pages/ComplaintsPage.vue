@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   CheckCheck,
@@ -159,7 +159,20 @@ async function saveDrawer(): Promise<void> {
   }
 }
 
-onMounted(load)
+function handleEscape(event: KeyboardEvent): void {
+  if (event.key === 'Escape' && selectedComplaint.value) {
+    selectedComplaint.value = null
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', handleEscape)
+  void load()
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleEscape)
+})
 </script>
 
 <template>
@@ -321,7 +334,12 @@ onMounted(load)
             <h3>{{ selectedComplaint.subject }}</h3>
             <p class="user-email">{{ selectedComplaint.user_name }} — {{ selectedComplaint.user_email }}</p>
           </div>
-          <button type="button" class="close-btn" @click="selectedComplaint = null">
+          <button
+            type="button"
+            class="close-btn"
+            :aria-label="t('common.close')"
+            @click="selectedComplaint = null"
+          >
             <X :size="16" />
           </button>
         </header>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import {
@@ -337,8 +337,20 @@ async function handleDeleteTimeOff(blockId: string): Promise<void> {
   }
 }
 
+function handleEscape(event: KeyboardEvent): void {
+  if (event.key !== 'Escape') return
+  if (materialsTarget.value) materialsTarget.value = null
+  else if (postModalTarget.value) postModalTarget.value = null
+  else if (preJoinTarget.value) preJoinTarget.value = null
+}
+
 onMounted(() => {
+  window.addEventListener('keydown', handleEscape)
   void load()
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleEscape)
 })
 </script>
 
@@ -645,10 +657,21 @@ onMounted(() => {
 
     <!-- Pre-join Check Modal -->
     <div v-if="preJoinTarget" class="modal-backdrop" @click.self="preJoinTarget = null">
-      <div class="modal-card" data-test="instructor-prejoin-modal">
+      <div
+        class="modal-card"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="t('student.classes.preJoinModal.title')"
+        data-test="instructor-prejoin-modal"
+      >
         <header class="modal-header">
           <h3>{{ t('student.classes.preJoinModal.title') }}</h3>
-          <button type="button" class="close-btn" @click="preJoinTarget = null">
+          <button
+            type="button"
+            class="close-btn"
+            :aria-label="t('common.close')"
+            @click="preJoinTarget = null"
+          >
             <X :size="18" />
           </button>
         </header>
@@ -744,10 +767,21 @@ onMounted(() => {
 
     <!-- Post-Session Attendance & Quick Flow Modal (FR-P-20 + UX Rec #4) -->
     <div v-if="postModalTarget" class="modal-backdrop" @click.self="postModalTarget = null">
-      <div class="modal-card" data-test="post-session-modal">
+      <div
+        class="modal-card"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="t('instructor.classes.postModal.title')"
+        data-test="post-session-modal"
+      >
         <header class="modal-header">
           <h3>{{ t('instructor.classes.postModal.title') }}</h3>
-          <button type="button" class="close-btn" @click="postModalTarget = null">
+          <button
+            type="button"
+            class="close-btn"
+            :aria-label="t('common.close')"
+            @click="postModalTarget = null"
+          >
             <X :size="18" />
           </button>
         </header>
@@ -801,10 +835,21 @@ onMounted(() => {
 
     <!-- Publish Materials & Recording Modal (FR-P-14) -->
     <div v-if="materialsTarget" class="modal-backdrop" @click.self="materialsTarget = null">
-      <div class="modal-card" data-test="instructor-materials-modal">
+      <div
+        class="modal-card"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="t('instructor.classes.materialsModal.title')"
+        data-test="instructor-materials-modal"
+      >
         <header class="modal-header">
           <h3>{{ t('instructor.classes.materialsModal.title') }}</h3>
-          <button type="button" class="close-btn" @click="materialsTarget = null">
+          <button
+            type="button"
+            class="close-btn"
+            :aria-label="t('common.close')"
+            @click="materialsTarget = null"
+          >
             <X :size="18" />
           </button>
         </header>

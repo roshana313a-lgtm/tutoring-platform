@@ -276,7 +276,11 @@ const onSubmit = handleSubmit(async (values) => {
     phone_number: values.phone_number,
     timezone: values.timezone || 'Asia/Tehran',
   }
-  if (values.date_of_birth) payload.date_of_birth = values.date_of_birth
+  if (values.date_of_birth) {
+    payload.date_of_birth = values.date_of_birth
+  } else if (auth.user?.date_of_birth) {
+    payload.date_of_birth = null
+  }
   if (avatarUrl.value) payload.avatar_url = avatarUrl.value
 
   if (isStudent.value) {
@@ -289,7 +293,7 @@ const onSubmit = handleSubmit(async (values) => {
     payload.teaching_languages = values.teaching_languages
     payload.education_level = values.education_level
     payload.short_summary = values.short_summary
-    if (values.bio) payload.bio = values.bio
+    payload.bio = values.bio ?? ''
     if (instructorExtrasDirty.value) {
       const certs = certificationsInput.value
         .split(/[,،]+/)
@@ -306,6 +310,7 @@ const onSubmit = handleSubmit(async (values) => {
     toast.success(t('profile.saved'))
   } catch {
     formError.value = t('errors.profileSave')
+    toast.error(formError.value)
   } finally {
     submitting.value = false
   }

@@ -17,19 +17,27 @@ import { authErrorMessage } from '../utils/authErrorMessage'
 
 const { t } = useI18n()
 
-const registerSchema = z.object({
-  email: z.string().email(t('validation.email')),
-  password: z.string().min(8, t('validation.passwordMin')),
-  role: z.enum(['student', 'instructor'], {
-    errorMap: () => ({ message: t('validation.roleRequired') }),
-  }),
-})
+const registerSchema = z
+  .object({
+    email: z.string().email(t('validation.email')),
+    password: z.string().min(8, t('validation.passwordMin')),
+    confirmPassword: z.string().min(8, t('validation.passwordMin')),
+    role: z.enum(['student', 'instructor'], {
+      errorMap: () => ({ message: t('validation.roleRequired') }),
+    }),
+  })
+  .refine((data) => data.password === data.confirmPassword, {
+    path: ['confirmPassword'],
+    message: t('validation.passwordMismatch'),
+  })
 
 const { handleSubmit, setFieldError } = useForm({
   validationSchema: toTypedSchema(registerSchema),
 })
 const { value: email, errorMessage: emailError } = useField<string>('email')
 const { value: password, errorMessage: passwordError } = useField<string>('password')
+const { value: confirmPassword, errorMessage: confirmPasswordError } =
+  useField<string>('confirmPassword')
 const { value: role, errorMessage: roleError } = useField<Role>('role')
 
 const auth = useAuthStore()
@@ -37,15 +45,24 @@ const router = useRouter()
 const formError = ref('')
 const successMessage = ref('')
 const submitting = ref(false)
-const confirmPassword = ref('')
+const socialNotice = ref('')
+
+function showSocialNotice(): void {
+  socialNotice.value = t('auth.socialUnavailable')
+}
 
 const onSubmit = handleSubmit(async (values) => {
   formError.value = ''
   successMessage.value = ''
+  socialNotice.value = ''
   submitting.value = true
 
   try {
-    await auth.register(values)
+    await auth.register({
+      email: values.email,
+      password: values.password,
+      role: values.role,
+    })
     // Registration must not sign the user in; they log in with the new credentials.
     auth.logout()
     successMessage.value = t('auth.registerSuccess')
@@ -112,8 +129,10 @@ const onSubmit = handleSubmit(async (values) => {
       <BaseInput
         v-model="confirmPassword"
         :label="t('auth.confirmPassword')"
+        name="confirmPassword"
         type="password"
         autocomplete="new-password"
+        :error="confirmPasswordError"
       />
 
       <div class="role-group">
@@ -173,7 +192,12 @@ const onSubmit = handleSubmit(async (values) => {
       <div class="divider"><span>{{ t('common.or') }}</span></div>
 
       <div class="social-buttons">
-        <button type="button" class="social-button" :aria-label="t('auth.registerWithGoogle')">
+        <button
+          type="button"
+          class="social-button"
+          :aria-label="t('auth.registerWithGoogle')"
+          @click="showSocialNotice"
+        >
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
             <path
               fill="#4285F4"
@@ -195,7 +219,12 @@ const onSubmit = handleSubmit(async (values) => {
           <span>Google</span>
         </button>
 
-        <button type="button" class="social-button" :aria-label="t('auth.registerWithApple')">
+        <button
+          type="button"
+          class="social-button"
+          :aria-label="t('auth.registerWithApple')"
+          @click="showSocialNotice"
+        >
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
             <path
               fill="currentColor"
@@ -205,6 +234,10 @@ const onSubmit = handleSubmit(async (values) => {
           <span>Apple</span>
         </button>
       </div>
+
+      <p v-if="socialNotice" class="social-notice" role="status" data-test="social-notice">
+        {{ socialNotice }}
+      </p>
 
       <p class="auth-link">
         <span>{{ t('auth.haveAccount') }}</span>
@@ -447,6 +480,17 @@ const onSubmit = handleSubmit(async (values) => {
 .social-button:hover {
   border-color: var(--primary);
   background: var(--primary-light);
+}
+
+.social-notice {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  line-height: 1.6;
 }
 
 .auth-link {

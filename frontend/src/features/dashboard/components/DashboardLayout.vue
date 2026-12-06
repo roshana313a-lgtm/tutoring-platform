@@ -126,7 +126,7 @@ const avatarInitial = computed(() => displayName.value.charAt(0).toUpperCase())
 const avatarSrc = computed(() => resolveMediaUrl(auth.user?.avatar_url))
 
 const settingsRouteName = computed(() =>
-  auth.user?.role === 'admin' ? 'dashboard-admin-settings' : 'dashboard-settings',
+  auth.user?.role === 'admin' ? 'dashboard-admin-settings' : 'profile',
 )
 
 const topbarSettingsTarget = computed(() =>

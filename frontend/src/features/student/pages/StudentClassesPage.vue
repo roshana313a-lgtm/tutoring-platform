@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   AlertTriangle,
@@ -10,9 +10,11 @@ import {
   FileText,
   FolderOpen,
   LoaderCircle,
+  MessageSquare,
   Mic,
   MicOff,
   RefreshCw,
+  Send,
   Star,
   Video,
   VideoOff,
@@ -30,9 +32,12 @@ import {
   completeBookingSession,
   disputeAttendance,
   fetchStudentBookings,
+  fetchStudentInstructorMessages,
   rescheduleBooking,
+  sendStudentInstructorMessage,
   submitBookingReview,
   type StudentBooking,
+  type StudentClassMessage,
 } from '../api/student'
 
 type TabKey = 'upcoming' | 'past' | 'cancelled'
@@ -75,6 +80,13 @@ const disputeTarget = ref<StudentBooking | null>(null)
 const disputeReason = ref('')
 const disputeSubmitting = ref(false)
 
+// Direct instructor message modal
+const messageTarget = ref<StudentBooking | null>(null)
+const messages = ref<StudentClassMessage[]>([])
+const messagesLoading = ref(false)
+const newMessageBody = ref('')
+const messageSending = ref(false)
+
 const userTimezone = computed(
   () =>
     auth.user?.timezone ||
@@ -87,7 +99,9 @@ const upcomingBookings = computed(() =>
 )
 const pastBookings = computed(() => bookings.value.filter((b) => b.status === 'completed'))
 const cancelledBookings = computed(() =>
-  bookings.value.filter((b) => b.status === 'cancelled_by_student'),
+  bookings.value.filter(
+    (b) => b.status.startsWith('cancelled_') || b.status.startsWith('no_show_'),
+  ),
 )
 
 const filteredBookings = computed(() => {
@@ -95,6 +109,10 @@ const filteredBookings = computed(() => {
   if (activeTab.value === 'past') return pastBookings.value
   return cancelledBookings.value
 })
+
+function isCancelledStatus(status: StudentBooking['status']): boolean {
+  return status.startsWith('cancelled_') || status.startsWith('no_show_')
+}
 
 function formatDateTime(iso: string): string {
   const dt = new Date(iso)
@@ -173,7 +191,10 @@ async function openReschedule(booking: StudentBooking): Promise<void> {
   rescheduleLoading.value = true
   try {
     const instructor = await fetchInstructor(booking.instructor_id)
-    rescheduleSlots.value = (instructor.availability_slots ?? []).filter((s) => !s.is_booked)
+    const now = Date.now()
+    rescheduleSlots.value = (instructor.availability_slots ?? []).filter(
+      (s) => !s.is_booked && Date.parse(s.start_at) > now,
+    )
     if (rescheduleSlots.value[0]) {
       selectedNewSlotId.value = rescheduleSlots.value[0].id
     }
@@ -247,8 +268,55 @@ async function submitDispute(): Promise<void> {
   }
 }
 
+async function openMessageModal(booking: StudentBooking): Promise<void> {
+  messageTarget.value = booking
+  messages.value = []
+  newMessageBody.value = ''
+  messagesLoading.value = true
+  try {
+    messages.value = await fetchStudentInstructorMessages(booking.instructor_id)
+  } catch {
+    toast.error(t('errors.action'))
+  } finally {
+    messagesLoading.value = false
+  }
+}
+
+async function handleSendMessage(): Promise<void> {
+  if (!messageTarget.value || !newMessageBody.value.trim()) return
+  messageSending.value = true
+  try {
+    const created = await sendStudentInstructorMessage(
+      messageTarget.value.instructor_id,
+      newMessageBody.value.trim(),
+    )
+    messages.value = [...messages.value, created]
+    newMessageBody.value = ''
+    toast.success(t('student.classes.messageModal.sent'))
+  } catch {
+    toast.error(t('errors.action'))
+  } finally {
+    messageSending.value = false
+  }
+}
+
+function handleEscape(event: KeyboardEvent): void {
+  if (event.key !== 'Escape') return
+  if (messageTarget.value) messageTarget.value = null
+  else if (disputeTarget.value) disputeTarget.value = null
+  else if (reviewTarget.value) reviewTarget.value = null
+  else if (materialsTarget.value) materialsTarget.value = null
+  else if (rescheduleTarget.value) rescheduleTarget.value = null
+  else if (preJoinBooking.value) preJoinBooking.value = null
+}
+
 onMounted(() => {
+  window.addEventListener('keydown', handleEscape)
   void load()
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleEscape)
 })
 </script>
 
@@ -342,8 +410,15 @@ onMounted(() => {
           <div class="booking-info">
             <div class="booking-title-row">
               <strong>{{ booking.instructor_name }}</strong>
-              <span class="status-pill" :class="`is-${booking.session_status}`">
-                {{ t(`student.classes.status.${booking.session_status}`) }}
+              <span
+                class="status-pill"
+                :class="isCancelledStatus(booking.status) ? 'is-cancelled' : `is-${booking.session_status}`"
+              >
+                {{
+                  isCancelledStatus(booking.status)
+                    ? t(`student.classes.status.${booking.status}`)
+                    : t(`student.classes.status.${booking.session_status}`)
+                }}
               </span>
               <span v-if="booking.is_trial" class="trial-pill">
                 {{ t('student.dashboard.trialTag') }}
@@ -413,6 +488,17 @@ onMounted(() => {
           </button>
 
           <button
+            v-if="booking.status === 'confirmed' || booking.status === 'rescheduled' || booking.status === 'completed'"
+            type="button"
+            class="ghost-btn"
+            data-test="message-instructor-btn"
+            @click="openMessageModal(booking)"
+          >
+            <MessageSquare :size="15" />
+            {{ t('student.classes.actions.messageInstructor') }}
+          </button>
+
+          <button
             v-if="booking.status === 'completed' && !booking.review"
             type="button"
             class="primary-btn"
@@ -438,10 +524,21 @@ onMounted(() => {
 
     <!-- Pre-join check modal -->
     <div v-if="preJoinBooking" class="modal-backdrop" @click.self="preJoinBooking = null">
-      <div class="modal-card" data-test="prejoin-modal">
+      <div
+        class="modal-card"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="t('student.classes.preJoinModal.title')"
+        data-test="prejoin-modal"
+      >
         <header class="modal-header">
           <h3>{{ t('student.classes.preJoinModal.title') }}</h3>
-          <button type="button" class="icon-close" @click="preJoinBooking = null">
+          <button
+            type="button"
+            class="icon-close"
+            :aria-label="t('common.close')"
+            @click="preJoinBooking = null"
+          >
             <X :size="18" />
           </button>
         </header>
@@ -657,10 +754,20 @@ onMounted(() => {
 
     <!-- Attendance Dispute modal -->
     <div v-if="disputeTarget" class="modal-backdrop" @click.self="disputeTarget = null">
-      <div class="modal-card">
+      <div
+        class="modal-card"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="t('student.classes.disputeModal.title')"
+      >
         <header class="modal-header">
           <h3>{{ t('student.classes.disputeModal.title') }}</h3>
-          <button type="button" class="icon-close" @click="disputeTarget = null">
+          <button
+            type="button"
+            class="icon-close"
+            :aria-label="t('common.close')"
+            @click="disputeTarget = null"
+          >
             <X :size="18" />
           </button>
         </header>
@@ -681,6 +788,69 @@ onMounted(() => {
             {{ t('student.classes.disputeModal.submit') }}
           </button>
         </div>
+      </div>
+    </div>
+
+    <!-- Direct Instructor Message modal -->
+    <div v-if="messageTarget" class="modal-backdrop" @click.self="messageTarget = null">
+      <div
+        class="modal-card"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="t('student.classes.messageModal.title', { name: messageTarget.instructor_name })"
+        data-test="student-message-modal"
+      >
+        <header class="modal-header">
+          <h3>{{ t('student.classes.messageModal.title', { name: messageTarget.instructor_name }) }}</h3>
+          <button
+            type="button"
+            class="icon-close"
+            :aria-label="t('common.close')"
+            @click="messageTarget = null"
+          >
+            <X :size="18" />
+          </button>
+        </header>
+
+        <p v-if="messagesLoading" class="state">
+          <LoaderCircle :size="16" class="spin" />
+          {{ t('common.loading') }}
+        </p>
+
+        <div v-else class="chat-thread" data-test="student-message-thread">
+          <p v-if="messages.length === 0" class="modal-sub">
+            {{ t('student.classes.messageModal.empty') }}
+          </p>
+          <div
+            v-for="msg in messages"
+            :key="msg.id"
+            class="chat-bubble"
+            :class="msg.sender_role === 'student' ? 'is-mine' : 'is-theirs'"
+          >
+            <p>{{ msg.body }}</p>
+            <span>{{ formatDateTime(msg.created_at) }}</span>
+          </div>
+        </div>
+
+        <form class="chat-form" @submit.prevent="handleSendMessage">
+          <textarea
+            v-model="newMessageBody"
+            rows="2"
+            :placeholder="t('student.classes.messageModal.placeholder')"
+            data-test="student-message-input"
+          ></textarea>
+          <div class="modal-footer">
+            <button
+              type="submit"
+              class="primary-btn"
+              :disabled="messageSending || newMessageBody.trim().length === 0"
+              data-test="student-message-send"
+            >
+              <Send :size="15" />
+              {{ t('student.classes.messageModal.send') }}
+            </button>
+          </div>
+        </form>
       </div>
     </div>
   </section>
@@ -1193,5 +1363,63 @@ onMounted(() => {
   display: flex;
   justify-content: flex-end;
   gap: 10px;
+}
+
+.chat-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 12px;
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+
+.chat-bubble {
+  max-width: 82%;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  font-size: var(--font-size-xs);
+  line-height: 1.7;
+}
+
+.chat-bubble p {
+  margin: 0 0 4px;
+}
+
+.chat-bubble span {
+  display: block;
+  font-size: 10px;
+  opacity: 0.75;
+}
+
+.chat-bubble.is-mine {
+  align-self: flex-start;
+  background: var(--primary);
+  color: #fff;
+}
+
+.chat-bubble.is-theirs {
+  align-self: flex-end;
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+
+.chat-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.chat-form textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font-size: var(--font-size-xs);
 }
 </style>
