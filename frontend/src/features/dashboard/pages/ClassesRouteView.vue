@@ -6,12 +6,12 @@ import InstructorClassesPage from '../../instructor/pages/InstructorClassesPage.
 import PlaceholderPage from './PlaceholderPage.vue'
 
 const auth = useAuthStore()
-const isStudent = computed(() => auth.user?.role === 'student')
-const isInstructor = computed(() => auth.user?.role === 'instructor')
+const isStudent = computed(() => auth.user?.role === 'student' || (auth.hasRole('student') && !auth.hasRole('instructor')))
+const isInstructor = computed(() => auth.user?.role === 'instructor' || auth.hasRole('instructor'))
 </script>
 
 <template>
-  <StudentClassesPage v-if="isStudent" />
-  <InstructorClassesPage v-else-if="isInstructor" />
+  <InstructorClassesPage v-if="isInstructor" />
+  <StudentClassesPage v-else-if="isStudent" />
   <PlaceholderPage v-else />
 </template>

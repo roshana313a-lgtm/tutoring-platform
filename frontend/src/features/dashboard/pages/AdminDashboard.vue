@@ -25,6 +25,7 @@ import {
   MessagesSquare,
   Server,
   Settings,
+  Shield,
   ShieldCheck,
   TrendingUp,
   UserCheck,
@@ -209,6 +210,13 @@ const quickActions = computed<QuickAction[]>(() => [
     to: { name: 'dashboard-admin-users' },
   },
   {
+    key: 'roles',
+    label: t('dashboard.admin.quickActions.roles'),
+    description: t('dashboard.admin.quickActions.rolesHint'),
+    icon: Shield,
+    to: { name: 'dashboard-admin-roles' },
+  },
+  {
     key: 'settings',
     label: t('dashboard.admin.quickActions.settings'),
     description: t('dashboard.admin.quickActions.settingsHint'),
@@ -227,8 +235,9 @@ const roleRatio = computed(() => {
   let students = 0
   let instructorsCount = 0
   for (const user of users.value) {
-    if (user.role === 'student') students += 1
-    else if (user.role === 'instructor') instructorsCount += 1
+    const roles = user.roles?.length ? user.roles : [user.role]
+    if (roles.includes('student')) students += 1
+    if (roles.includes('instructor')) instructorsCount += 1
   }
   return { students, instructors: instructorsCount }
 })
@@ -374,7 +383,16 @@ function userAvatar(user: User): string {
 }
 
 function roleLabel(role: User['role']): string {
-  return role === 'admin' || role === 'instructor' ? t(`roles.${role}`) : t('roles.student')
+  if (role === 'admin' || role === 'instructor' || role === 'student' || role === 'academic_manager') {
+    return t(`roles.${role}`)
+  }
+  return String(role)
+}
+
+function userRoleSummary(user: User): string {
+  const roles = user.roles?.length ? user.roles : [user.role]
+  const separator = locale.value === 'en' ? ', ' : '، '
+  return roles.map((r) => roleLabel(r)).join(separator)
 }
 
 function joinedLabel(value: string): string {
@@ -689,7 +707,7 @@ onMounted(() => {
                 <td class="row-email">{{ user.email }}</td>
                 <td>
                   <span class="role-tag" :class="`role-${user.role}`" data-test="recent-role">
-                    {{ roleLabel(user.role) }}
+                    {{ userRoleSummary(user) }}
                   </span>
                 </td>
                 <td>
@@ -1143,7 +1161,7 @@ onMounted(() => {
 
 .action-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
   gap: 16px;
 }
 

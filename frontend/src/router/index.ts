@@ -1,7 +1,7 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 
 import DashboardLayout from '../features/dashboard/components/DashboardLayout.vue'
-import { dashboardRouteName } from '../features/dashboard/roleDashboard'
+import { dashboardRouteNameForUser } from '../features/dashboard/roleDashboard'
 import { useAuthStore } from '../features/auth/stores/useAuthStore'
 import { authGuard } from './guards'
 
@@ -16,6 +16,7 @@ const InstructorHomeworkPage = () => import('../features/instructor/pages/Instru
 const InstructorEvaluationsPage = () =>
   import('../features/instructor/pages/InstructorEvaluationsPage.vue')
 const UserManagementPage = () => import('../features/admin/pages/UserManagementPage.vue')
+const RoleManagementPage = () => import('../features/admin/pages/RoleManagementPage.vue')
 const AdminSettingsPage = () => import('../features/admin/pages/AdminSettingsPage.vue')
 const ManageInstructorsPage = () => import('../features/admin/pages/ManageInstructorsPage.vue')
 const ServiceQualityPage = () => import('../features/admin/pages/ServiceQualityPage.vue')
@@ -46,37 +47,63 @@ export const routes: RouteRecordRaw[] = [
         // Each role owns its own dashboard, so the shared path resolves per role.
         path: '',
         name: 'dashboard',
-        redirect: () => ({ name: dashboardRouteName(useAuthStore().user?.role) }),
+        redirect: () => ({ name: dashboardRouteNameForUser(useAuthStore().user) }),
       },
       {
         path: 'student',
         name: 'dashboard-student',
         component: StudentDashboard,
-        meta: { title: 'nav.titles.student', roles: ['student'] },
+        meta: { title: 'nav.titles.student', roles: ['student'], permission: 'student:dashboard' },
       },
       {
         path: 'instructor',
         name: 'dashboard-instructor',
         component: InstructorDashboard,
-        meta: { title: 'nav.titles.instructor', roles: ['instructor'] },
+        meta: {
+          title: 'nav.titles.instructor',
+          roles: ['instructor'],
+          permission: 'instructor:dashboard',
+        },
       },
       {
         path: 'admin',
         name: 'dashboard-admin',
         component: AdminDashboard,
-        meta: { title: 'nav.titles.admin', roles: ['admin'] },
+        meta: {
+          title: 'nav.titles.admin',
+          roles: ['admin', 'academic_manager'],
+          permission: 'admin:dashboard',
+        },
       },
       {
         path: 'admin/users',
         name: 'dashboard-admin-users',
         component: UserManagementPage,
-        meta: { title: 'nav.titles.users', roles: ['admin'] },
+        meta: {
+          title: 'nav.titles.users',
+          roles: ['admin', 'academic_manager'],
+          permission: 'admin:users:view',
+        },
+      },
+      {
+        path: 'admin/roles',
+        name: 'dashboard-admin-roles',
+        component: RoleManagementPage,
+        meta: {
+          title: 'nav.titles.roles',
+          roles: ['admin'],
+          permission: 'admin:roles:manage',
+        },
       },
       {
         path: 'admin/settings',
         name: 'dashboard-admin-settings',
         component: AdminSettingsPage,
-        meta: { title: 'nav.titles.settings', roles: ['admin'] },
+        meta: {
+          title: 'nav.titles.settings',
+          roles: ['admin'],
+          permission: 'admin:settings:manage',
+        },
       },
       {
         // Legacy path kept as a redirect so older links keep working.
@@ -150,7 +177,11 @@ export const routes: RouteRecordRaw[] = [
         path: 'manage-instructors',
         name: 'dashboard-manage-instructors',
         component: ManageInstructorsPage,
-        meta: { title: 'nav.titles.manageInstructors', roles: ['admin'] },
+        meta: {
+          title: 'nav.titles.manageInstructors',
+          roles: ['admin', 'academic_manager'],
+          permission: 'admin:instructors:manage',
+        },
       },
       {
         path: 'users',
@@ -161,7 +192,11 @@ export const routes: RouteRecordRaw[] = [
         path: 'quality',
         name: 'dashboard-quality',
         component: ServiceQualityPage,
-        meta: { title: 'nav.titles.quality', roles: ['admin'] },
+        meta: {
+          title: 'nav.titles.quality',
+          roles: ['admin', 'academic_manager'],
+          permission: 'admin:analytics:view',
+        },
       },
       {
         // The admin area deep-links to its own quality path; keep both forms working.
@@ -176,7 +211,11 @@ export const routes: RouteRecordRaw[] = [
         path: 'admin/complaints',
         name: 'dashboard-admin-complaints',
         component: ComplaintsPage,
-        meta: { title: 'nav.titles.complaints', roles: ['admin'] },
+        meta: {
+          title: 'nav.titles.complaints',
+          roles: ['admin', 'academic_manager'],
+          permission: 'admin:complaints:manage',
+        },
       },
       {
         path: 'support',
@@ -188,7 +227,7 @@ export const routes: RouteRecordRaw[] = [
         path: 'settings',
         name: 'dashboard-settings',
         redirect: () =>
-          useAuthStore().user?.role === 'admin'
+          useAuthStore().hasRole('admin')
             ? { name: 'dashboard-admin-settings' }
             : { name: 'profile' },
       },
@@ -221,14 +260,21 @@ const router = createRouter({
 router.beforeEach((to) => {
   const auth = useAuthStore()
   const allowedRoles = to.meta?.roles
-  if (
-    auth.isAuthenticated &&
-    auth.user &&
-    Array.isArray(allowedRoles) &&
-    allowedRoles.length > 0 &&
-    !allowedRoles.includes(auth.user.role)
-  ) {
-    return { name: dashboardRouteName(auth.user.role) }
+  const requiredPerm = to.meta?.permission
+  if (auth.isAuthenticated && auth.user) {
+    const hasPermAccess =
+      typeof requiredPerm === 'string' &&
+      auth.userPermissions.length > 0 &&
+      auth.hasPermission(requiredPerm)
+
+    const hasRoleAccess =
+      Array.isArray(allowedRoles) && allowedRoles.length > 0
+        ? auth.hasAnyRole(allowedRoles)
+        : true
+
+    if (!hasPermAccess && !hasRoleAccess) {
+      return { name: dashboardRouteNameForUser(auth.user) }
+    }
   }
   return true
 })

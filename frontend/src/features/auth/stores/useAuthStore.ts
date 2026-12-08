@@ -21,6 +21,26 @@ export const useAuthStore = defineStore('auth', () => {
   const user = ref<User | null>(null)
   const token = ref<string | null>(getStoredToken())
   const isAuthenticated = computed(() => Boolean(token.value))
+  const userRoles = computed<string[]>(() => {
+    if (!user.value) return []
+    if (Array.isArray(user.value.roles) && user.value.roles.length > 0) {
+      return user.value.roles
+    }
+    return user.value.role ? [user.value.role] : []
+  })
+  const userPermissions = computed<string[]>(() => user.value?.permissions ?? [])
+
+  function hasRole(role: string): boolean {
+    return userRoles.value.includes(role)
+  }
+
+  function hasAnyRole(roles: string[]): boolean {
+    return roles.some((r) => userRoles.value.includes(r))
+  }
+
+  function hasPermission(permission: string): boolean {
+    return userPermissions.value.includes(permission)
+  }
 
   async function register(payload: RegisterPayload) {
     const result = await apiRegister(payload)
@@ -71,6 +91,11 @@ export const useAuthStore = defineStore('auth', () => {
     user,
     token,
     isAuthenticated,
+    userRoles,
+    userPermissions,
+    hasRole,
+    hasAnyRole,
+    hasPermission,
     register,
     login,
     updateProfile,

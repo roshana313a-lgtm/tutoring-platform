@@ -70,6 +70,7 @@ describe('language switcher', () => {
       'Dashboard',
       'Manage instructors',
       'Manage users',
+      'Role management',
       'Service quality',
       'Complaints & support',
       'Settings',

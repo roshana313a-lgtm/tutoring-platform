@@ -22,7 +22,8 @@
   "roles": {
     "admin": "مدیر",
     "instructor": "مدرس",
-    "student": "زبان آموز"
+    "student": "زبان آموز",
+    "academic_manager": "مدیر آموزشی"
   },
   "nav": {
     "dashboard": "داشبورد",
@@ -36,6 +37,7 @@
     "evaluations": "ارزیابی‌ها",
     "manageInstructors": "مدیریت مدرسان",
     "manageUsers": "مدیریت کاربران",
+    "manageRoles": "مدیریت نقش‌ها",
     "quality": "کیفیت خدمات",
     "settings": "تنظیمات",
     "support": "پشتیبانی",
@@ -52,6 +54,7 @@
       "evaluations": "ارزیابی‌ها",
       "manageInstructors": "مدیریت مدرسان",
       "users": "مدیریت کاربران",
+      "roles": "مدیریت نقش‌ها و دسترسی‌ها",
       "quality": "کیفیت خدمات",
       "settings": "تنظیمات",
       "profile": "پروفایل من",
@@ -192,6 +195,8 @@
         "approveHint": "بررسی درخواست‌های ثبت‌نام مدرسان",
         "users": "مدیریت کاربران",
         "usersHint": "زبان‌آموزان و مدرسان، وضعیت دسترسی",
+        "roles": "مدیریت نقش‌ها و دسترسی‌ها",
+        "rolesHint": "تخصیص چندنقشی کاربران و ماتریس مجوزها",
         "settings": "تنظیمات پلتفرم",
         "settingsHint": "تنظیمات عمومی مؤسسه و نمایش"
       },
@@ -400,6 +405,51 @@
       "activate": "فعال کردن",
       "suspendedMessage": "حساب {name} مسدود شد.",
       "activatedMessage": "دسترسی {name} فعال شد."
+    },
+    "roles": {
+      "eyebrow": "کنترل دسترسی مبتنی بر نقش (RBAC)",
+      "title": "مدیریت نقش‌ها و دسترسی‌ها",
+      "subtitle": "تخصیص چندنقشی کاربران، ایجاد نقش جدید و ویرایش مجوزهای سیستمی در SQLite",
+      "createRoleBtn": "ایجاد نقش جدید",
+      "rolesCount": "{count} نقش فعال",
+      "tabs": {
+        "userRoles": "تخصیص نقش به کاربران",
+        "rolesMatrix": "ماتریس نقش‌ها و مجوزها"
+      },
+      "loadError": "دریافت اطلاعات نقش‌ها و دسترسی‌ها ناموفق بود.",
+      "saveError": "ذخیره تغییرات دسترسی ناموفق بود. دوباره تلاش کنید.",
+      "createError": "ایجاد نقش جدید ناموفق بود. کد یا اطلاعات نقش را بررسی کنید.",
+      "duplicateCodeError": "نقشی با این کد یکتا قبلاً ثبت شده است.",
+      "lastAdminError": "نمی‌توان نقش مدیر را از آخرین مدیر فعال سامانه حذف کرد.",
+      "searchUsersPlaceholder": "جستجوی نام، ایمیل یا نقش کاربر…",
+      "allRoles": "همه نقش‌ها",
+      "usersEmpty": "کاربری با این مشخصات یافت نشد.",
+      "assignedRolesCol": "نقش‌های تخصیص‌یافته",
+      "assignRolesBtn": "تنظیم نقش‌ها",
+      "rolesListTitle": "فهرست نقش‌ها",
+      "rolesListHint": "یک نقش را برای مشاهده و ویرایش مجوزها انتخاب کنید",
+      "systemRole": "سیستمی",
+      "customRole": "سفارشی",
+      "userCount": "{count} کاربر",
+      "permCount": "{count} مجوز",
+      "saveRolePermsBtn": "ذخیره مجوزهای نقش",
+      "systemAdminNote": "مجوزهای حیاتی مدیر کل (مدیریت نقش‌ها و داشبورد مدیریت) برای جلوگیری از قفل‌شدن سامانه قفل شده‌اند.",
+      "assignModalEyebrow": "مدیریت نقش‌های کاربر",
+      "assignModalHint": "یک کاربر می‌تواند هم‌زمان چندین نقش داشته باشد (رابطه چند-به-چند).",
+      "atLeastOneRole": "حداقل یک نقش باید برای کاربر انتخاب شود.",
+      "saveUserRolesBtn": "ذخیره نقش‌های کاربر",
+      "userRolesSaved": "نقش‌های کاربر «{name}» با موفقیت به‌روزرسانی شد.",
+      "rolePermissionsSaved": "مجوزهای نقش «{role}» با موفقیت ذخیره شد.",
+      "roleCreated": "نقش جدید «{role}» با موفقیت ایجاد شد.",
+      "createModalEyebrow": "تعریف نقش سفارشی بدون تغییر کد",
+      "form": {
+        "code": "کد یکتا (انگلیسی و حروف کوچک)",
+        "nameFa": "نام فارسی نقش",
+        "nameEn": "نام انگلیسی نقش",
+        "description": "توضیحات",
+        "descriptionPlaceholder": "شرح مسئولیت‌ها و محدوده دسترسی این نقش…",
+        "permissions": "انتخاب مجوزهای دسترسی"
+      }
     },
     "quality": {
       "eyebrow": "کیفیت خدمات",

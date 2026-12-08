@@ -16,8 +16,34 @@ export function dashboardRouteName(role?: string | null): string {
   if (role && role in DASHBOARD_ROUTE_NAMES) {
     return DASHBOARD_ROUTE_NAMES[role as DashboardRole]
   }
+  if (role === 'academic_manager') {
+    return DASHBOARD_ROUTE_NAMES.admin
+  }
 
   return DASHBOARD_ROUTE_NAMES.student
+}
+
+export function dashboardRouteNameForUser(
+  user?: { role?: string | null; roles?: string[]; permissions?: string[] } | null,
+): string {
+  if (!user) return DASHBOARD_ROUTE_NAMES.student
+  const roles = Array.isArray(user.roles) && user.roles.length > 0 ? user.roles : user.role ? [user.role] : []
+  const permissions = Array.isArray(user.permissions) ? user.permissions : []
+
+  if (
+    roles.includes('admin') ||
+    roles.includes('academic_manager') ||
+    permissions.includes('admin:dashboard')
+  ) {
+    return DASHBOARD_ROUTE_NAMES.admin
+  }
+  if (roles.includes('instructor') || permissions.includes('instructor:dashboard')) {
+    return DASHBOARD_ROUTE_NAMES.instructor
+  }
+  if (roles.includes('student') || permissions.includes('student:dashboard')) {
+    return DASHBOARD_ROUTE_NAMES.student
+  }
+  return dashboardRouteName(user.role)
 }
 
 export function dashboardLocation(role?: string | null): { name: string } {

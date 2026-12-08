@@ -5,6 +5,7 @@ import {
   LoaderCircle,
   Pencil,
   Search,
+  Shield,
   ShieldBan,
   ShieldCheck,
   UserPlus,
@@ -64,7 +65,8 @@ const editForm = reactive({
 const filteredUsers = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
   return users.value.filter((u) => {
-    if (roleFilter.value !== 'all' && u.role !== roleFilter.value) return false
+    const roles = userRoles(u)
+    if (roleFilter.value !== 'all' && !roles.includes(roleFilter.value)) return false
     if (statusFilter.value === 'active' && u.is_active === false) return false
     if (statusFilter.value === 'suspended' && u.is_active !== false) return false
     if (!q) return true
@@ -99,9 +101,15 @@ function initial(user: User): string {
   return displayName(user).charAt(0).toUpperCase()
 }
 
-function roleLabel(user: User): string {
-  if (user.role === 'admin') return t('roles.admin')
-  return user.role === 'instructor' ? t('roles.instructor') : t('roles.student')
+function userRoles(user: User): string[] {
+  return Array.isArray(user.roles) && user.roles.length > 0 ? user.roles : [user.role]
+}
+
+function roleLabel(role: string): string {
+  if (role === 'admin' || role === 'instructor' || role === 'student' || role === 'academic_manager') {
+    return t(`roles.${role}`)
+  }
+  return role
 }
 
 async function load(withAdmins = includeAdmins.value): Promise<void> {
@@ -251,6 +259,14 @@ onBeforeUnmount(() => {
         <p class="subtitle">{{ t('admin.users.subtitle') }}</p>
       </div>
       <div class="header-actions">
+        <RouterLink
+          :to="{ name: 'dashboard-admin-roles' }"
+          class="action"
+          data-test="open-role-management"
+        >
+          <Shield :size="15" />
+          {{ t('nav.manageRoles') }}
+        </RouterLink>
         <button
           type="button"
           class="action primary-btn"
@@ -353,7 +369,11 @@ onBeforeUnmount(() => {
               </td>
               <td class="email">{{ user.email }}</td>
               <td>
-                <span class="role-chip" data-test="user-role">{{ roleLabel(user) }}</span>
+                <div class="role-chips" data-test="user-role">
+                  <span v-for="code in userRoles(user)" :key="code" class="role-chip">
+                    {{ roleLabel(code) }}
+                  </span>
+                </div>
               </td>
               <td>
                 <span
@@ -742,6 +762,12 @@ onBeforeUnmount(() => {
 
 .email {
   color: var(--text-muted);
+}
+
+.role-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .role-chip {

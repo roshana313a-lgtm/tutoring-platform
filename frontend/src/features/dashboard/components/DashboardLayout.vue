@@ -19,6 +19,7 @@ import {
   MessagesSquare,
   Search,
   Settings,
+  Shield,
   TrendingUp,
   UserRound,
   Users,
@@ -35,12 +36,13 @@ import {
   markNotificationRead,
   type NotificationItem,
 } from '../../student/api/student'
-import { dashboardRouteName } from '../roleDashboard'
+import { dashboardRouteNameForUser } from '../roleDashboard'
 
 interface MenuItem {
   labelKey: string
   to: RouteLocationRaw
   icon: Component
+  permission?: string
 }
 
 const auth = useAuthStore()
@@ -74,44 +76,66 @@ const instructorMenu: MenuItem[] = [
 ]
 
 const adminMenu: MenuItem[] = [
-  { labelKey: 'nav.manageInstructors', to: { name: 'dashboard-manage-instructors' }, icon: GraduationCap },
-  { labelKey: 'nav.manageUsers', to: { name: 'dashboard-admin-users' }, icon: Users },
-  { labelKey: 'nav.quality', to: { name: 'dashboard-quality' }, icon: ChartNoAxesColumn },
-  { labelKey: 'nav.complaints', to: { name: 'dashboard-admin-complaints' }, icon: MessagesSquare },
-  { labelKey: 'nav.settings', to: { name: 'dashboard-admin-settings' }, icon: Settings },
+  { labelKey: 'nav.manageInstructors', to: { name: 'dashboard-manage-instructors' }, icon: GraduationCap, permission: 'admin:instructors:manage' },
+  { labelKey: 'nav.manageUsers', to: { name: 'dashboard-admin-users' }, icon: Users, permission: 'admin:users:view' },
+  { labelKey: 'nav.manageRoles', to: { name: 'dashboard-admin-roles' }, icon: Shield, permission: 'admin:roles:manage' },
+  { labelKey: 'nav.quality', to: { name: 'dashboard-quality' }, icon: ChartNoAxesColumn, permission: 'admin:analytics:view' },
+  { labelKey: 'nav.complaints', to: { name: 'dashboard-admin-complaints' }, icon: MessagesSquare, permission: 'admin:complaints:manage' },
+  { labelKey: 'nav.settings', to: { name: 'dashboard-admin-settings' }, icon: Settings, permission: 'admin:settings:manage' },
   { labelKey: 'nav.myProfile', to: { name: 'profile' }, icon: UserRound },
 ]
 
 const dashboardItem = computed<MenuItem>(() => ({
   labelKey: 'nav.dashboard',
-  to: { name: dashboardRouteName(auth.user?.role) },
+  to: { name: dashboardRouteNameForUser(auth.user) },
   icon: LayoutDashboard,
 }))
 
 const menuItems = computed<MenuItem[]>(() => {
-  switch (auth.user?.role) {
-    case 'student':
-      return [dashboardItem.value, ...studentMenu]
-    case 'instructor':
-      return [dashboardItem.value, ...instructorMenu]
-    case 'admin':
-      return [dashboardItem.value, ...adminMenu]
-    default:
-      return []
+  const roles = auth.userRoles
+  if (roles.length === 0) return []
+
+  const perms = auth.userPermissions
+  const filterItem = (item: MenuItem): boolean => {
+    if (!item.permission || perms.length === 0) return true
+    return perms.includes(item.permission)
   }
+
+  const collected: MenuItem[] = []
+  const seen = new Set<string>()
+  const pushMenu = (items: MenuItem[]) => {
+    for (const item of items) {
+      if (item.labelKey === 'nav.myProfile' || !filterItem(item)) continue
+      if (!seen.has(item.labelKey)) {
+        seen.add(item.labelKey)
+        collected.push(item)
+      }
+    }
+  }
+
+  if (roles.includes('admin') || roles.includes('academic_manager') || perms.includes('admin:dashboard')) {
+    pushMenu(adminMenu)
+  }
+  if (roles.includes('instructor') || perms.includes('instructor:dashboard')) {
+    pushMenu(instructorMenu)
+  }
+  if (roles.includes('student') || perms.includes('student:dashboard')) {
+    pushMenu(studentMenu)
+  }
+
+  const profileItem = { labelKey: 'nav.myProfile', to: { name: 'profile' }, icon: UserRound }
+  return [dashboardItem.value, ...collected, profileItem]
 })
 
+const KNOWN_ROLE_KEYS = new Set(['student', 'instructor', 'admin', 'academic_manager'])
+
 const roleLabel = computed(() => {
-  switch (auth.user?.role) {
-    case 'student':
-      return t('roles.student')
-    case 'instructor':
-      return t('roles.instructor')
-    case 'admin':
-      return t('roles.admin')
-    default:
-      return '—'
-  }
+  const roles = auth.userRoles
+  if (roles.length === 0) return '—'
+  const separator = locale.value === 'en' ? ', ' : '، '
+  return roles
+    .map((roleCode) => (KNOWN_ROLE_KEYS.has(roleCode) ? t(`roles.${roleCode}`) : roleCode))
+    .join(separator)
 })
 
 const displayName = computed(() => {
@@ -126,11 +150,15 @@ const avatarInitial = computed(() => displayName.value.charAt(0).toUpperCase())
 const avatarSrc = computed(() => resolveMediaUrl(auth.user?.avatar_url))
 
 const settingsRouteName = computed(() =>
-  auth.user?.role === 'admin' ? 'dashboard-admin-settings' : 'profile',
+  auth.hasRole('admin') || auth.hasPermission('admin:settings:manage')
+    ? 'dashboard-admin-settings'
+    : 'profile',
 )
 
 const topbarSettingsTarget = computed(() =>
-  auth.user?.role === 'admin' ? { name: 'dashboard-admin-settings' } : { name: 'profile' },
+  auth.hasRole('admin') || auth.hasPermission('admin:settings:manage')
+    ? { name: 'dashboard-admin-settings' }
+    : { name: 'profile' },
 )
 
 const pageTitle = computed(() => {

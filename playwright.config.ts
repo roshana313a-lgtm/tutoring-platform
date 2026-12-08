@@ -1,7 +1,10 @@
+import fs from 'node:fs'
 import { defineConfig, devices } from '@playwright/test'
 
 const PORT = 3100
 const BASE_URL = `http://127.0.0.1:${PORT}`
+const CONTAINER_CHROME_HEADLESS =
+  '/ms-playwright/chrome-headless-shell-linux64/chrome-headless-shell'
 
 export default defineConfig({
   testDir: './e2e/tests',
@@ -18,6 +21,9 @@ export default defineConfig({
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
     headless: true,
+    launchOptions: fs.existsSync(CONTAINER_CHROME_HEADLESS)
+      ? { executablePath: CONTAINER_CHROME_HEADLESS }
+      : undefined,
   },
   projects: [
     {
@@ -26,7 +32,7 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: `PORT=${PORT} npx tsx server.ts`,
+    command: `rm -f backend/e2e-test.sqlite* && SQLITE_DB_PATH=backend/e2e-test.sqlite PORT=${PORT} npx tsx server.ts`,
     url: `${BASE_URL}/health`,
     reuseExistingServer: false,
     timeout: 60_000,

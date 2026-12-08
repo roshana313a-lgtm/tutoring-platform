@@ -22,7 +22,8 @@
   "roles": {
     "admin": "Admin",
     "instructor": "Instructor",
-    "student": "Student"
+    "student": "Student",
+    "academic_manager": "Academic Manager"
   },
   "nav": {
     "dashboard": "Dashboard",
@@ -36,6 +37,7 @@
     "evaluations": "Evaluations",
     "manageInstructors": "Manage instructors",
     "manageUsers": "Manage users",
+    "manageRoles": "Role management",
     "quality": "Service quality",
     "settings": "Settings",
     "support": "Support",
@@ -52,6 +54,7 @@
       "evaluations": "Evaluations",
       "manageInstructors": "Manage instructors",
       "users": "Manage users",
+      "roles": "Roles & permissions",
       "quality": "Service quality",
       "settings": "Settings",
       "profile": "My profile",
@@ -192,6 +195,8 @@
         "approveHint": "Review instructor sign-up requests",
         "users": "Manage users",
         "usersHint": "Students and instructors, access status",
+        "roles": "Roles & permissions",
+        "rolesHint": "Assign multiple roles per user and edit permission matrix",
         "settings": "Platform settings",
         "settingsHint": "General institute and display settings"
       },
@@ -400,6 +405,51 @@
       "activate": "Reactivate",
       "suspendedMessage": "{name}'s account was suspended.",
       "activatedMessage": "{name}'s access was restored."
+    },
+    "roles": {
+      "eyebrow": "Role-Based Access Control (RBAC)",
+      "title": "Roles & Permissions",
+      "subtitle": "Manage multi-role assignments, custom roles, and permission matrices backed by SQLite",
+      "createRoleBtn": "Create custom role",
+      "rolesCount": "{count} roles",
+      "tabs": {
+        "userRoles": "User-role assignments",
+        "rolesMatrix": "Roles & permissions matrix"
+      },
+      "loadError": "Could not load roles and permissions.",
+      "saveError": "Could not save role changes. Please try again.",
+      "createError": "Could not create role. Check the role code and details.",
+      "duplicateCodeError": "A role with this code already exists.",
+      "lastAdminError": "Cannot remove the admin role from the last active administrator.",
+      "searchUsersPlaceholder": "Search user name, email, or role…",
+      "allRoles": "All roles",
+      "usersEmpty": "No matching users found.",
+      "assignedRolesCol": "Assigned roles",
+      "assignRolesBtn": "Manage roles",
+      "rolesListTitle": "System & custom roles",
+      "rolesListHint": "Select a role to inspect and edit its permissions",
+      "systemRole": "System",
+      "customRole": "Custom",
+      "userCount": "{count} users",
+      "permCount": "{count} permissions",
+      "saveRolePermsBtn": "Save role permissions",
+      "systemAdminNote": "Critical admin permissions (RBAC management and admin dashboard) remain locked so the platform cannot be locked out.",
+      "assignModalEyebrow": "Assign user roles",
+      "assignModalHint": "A user can hold multiple roles simultaneously (many-to-many).",
+      "atLeastOneRole": "Select at least one role for this user.",
+      "saveUserRolesBtn": "Save user roles",
+      "userRolesSaved": "Updated roles for {name}.",
+      "rolePermissionsSaved": "Saved permissions for {role}.",
+      "roleCreated": "Created new role “{role}”.",
+      "createModalEyebrow": "Define a custom role without code changes",
+      "form": {
+        "code": "Unique code (lowercase alphanumeric/underscore)",
+        "nameFa": "Persian display name",
+        "nameEn": "English display name",
+        "description": "Description",
+        "descriptionPlaceholder": "Describe the responsibilities and access scope of this role…",
+        "permissions": "Select permissions"
+      }
     },
     "quality": {
       "eyebrow": "Service quality",

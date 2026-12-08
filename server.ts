@@ -9,41 +9,102 @@ import jwt from 'jsonwebtoken'
 import multer from 'multer'
 import { z } from 'zod'
 
+import { seedDatabase } from './backend/seed.js'
 import {
-  auditEvents,
-  bookingHistoryById,
-  bookingsById,
-  complaintsById,
+  addFavorite,
+  countActiveAdminsExcluding,
+  countUnreadNotifications,
   createNotification,
+  createRole,
   createUser,
-  evaluationsById,
-  favoritesByStudentId,
+  deleteHomeworkTemplate,
+  deleteSlot,
+  deleteTaxonomy,
+  deleteTimeOff,
+  deleteUnbookedOverlappingSlots,
+  deleteWeakArea,
+  getBookingById,
+  getBookingHistory,
+  getComplaintById,
+  getHomeworkById,
+  getHomeworkTemplateById,
   getInstructorRatingStats,
   getInstructorSlots,
+  getInstructorStudentNote,
   getMaskedPaymentConfig,
   getMaskedSmtpConfig,
-  homeworkById,
-  homeworkTemplatesById,
-  instructorStudentNotes,
-  messagesById,
-  notificationTemplates,
-  notificationsById,
-  paymentSettings,
-  platformSettings,
-  policyRetentionSettings,
+  getNotificationById,
+  getNotificationTemplate,
+  getPaymentSettings,
+  getPlatformSettings,
+  getPolicyRetentionSettings,
+  getReviewByBookingId,
+  getReviewById,
+  getRoleByCode,
+  getRoleById,
+  getSlotById,
+  getSmtpSettings,
+  getTaxonomyById,
+  getTimeOffById,
+  getUserByEmail,
+  getUserById,
+  getWeakAreaById,
+  hasStudentBookingConflict,
+  hasTaxonomyDuplicate,
+  insertBooking,
+  insertComplaint,
+  insertEvaluation,
+  insertHomework,
+  insertHomeworkTemplate,
+  insertMessage,
+  insertModerationRequest,
+  insertReview,
+  insertSlot,
+  insertTaxonomy,
+  insertTimeOff,
+  insertWeakArea,
+  isStudentAssignedToInstructor,
+  listAuditEvents,
+  listBookings,
+  listComplaints,
+  listEvaluations,
+  listFavoriteIds,
+  listHomework,
+  listHomeworkTemplates,
+  listInstructorTimeOff,
+  listMessages,
+  listModerationRequests,
+  listNotifications,
+  listNotificationTemplates,
+  listPermissions,
+  listReviews,
+  listRoles,
+  listTaxonomy,
+  listUsers,
+  listWeakAreas,
+  markAllNotificationsRead,
+  markNotificationRead,
   recordAuditEvent,
   recordBookingHistory,
-  reviewModerationById,
-  reviewsById,
+  removeFavorite,
+  saveNotificationTemplate,
+  savePaymentSettings,
+  savePlatformSettings,
+  savePolicyRetentionSettings,
+  saveSmtpSettings,
   seedWeeklySlotsForInstructor,
-  slotsById,
-  smtpSettings,
-  taxonomyById,
-  timeOffById,
+  setInstructorStudentNote,
+  setUserRoles,
   toUserResponse,
-  usersByEmail,
-  usersById,
-  weakAreasById,
+  updateBooking,
+  updateComplaint,
+  updateHomework,
+  updateReviewModeration,
+  updateRolePermissions,
+  updateSlotBooking,
+  updateTaxonomy,
+  updateUser,
+  updateWeakAreaCompleted,
   type AvailabilitySlot,
   type BookingRecord,
   type ClassMessage,
@@ -60,9 +121,11 @@ import {
   type WeakAreaRecord,
 } from './server/store.js'
 
+seedDatabase()
+
 const SERVER_DIR = path.dirname(fileURLToPath(import.meta.url))
 const PORT = Number(process.env.PORT || 3000)
-const JWT_SECRET = process.env.JWT_SECRET || 'dev-only-secret-change-in-production'
+const JWT_SECRET = process.env.JWT_SECRET || crypto.randomBytes(32).toString('hex')
 const JWT_EXPIRE_MINUTES = Number(process.env.JWT_EXPIRE_MINUTES || 60)
 const MEDIA_DIR = process.env.MEDIA_DIR || path.resolve(SERVER_DIR, 'media')
 const AVATARS_DIR = path.join(MEDIA_DIR, 'avatars')
@@ -106,6 +169,7 @@ interface AuthedRequest extends Request {
 interface TokenPayload {
   sub: string
   role: UserRole
+  roles: string[]
 }
 
 function csvCell(val: unknown): string {
@@ -145,7 +209,8 @@ function sendError(
 }
 
 function signAccessToken(user: UserRecord): string {
-  return jwt.sign({ sub: user.id, role: user.role }, JWT_SECRET, {
+  const roles = user.roles.length > 0 ? user.roles : [user.role]
+  return jwt.sign({ sub: user.id, role: user.role, roles }, JWT_SECRET, {
     algorithm: 'HS256',
     expiresIn: `${JWT_EXPIRE_MINUTES}m`,
   })
@@ -165,9 +230,15 @@ function decodeTokenFromHeader(header: string | undefined): TokenPayload | null 
       typeof decoded.sub === 'string' &&
       typeof (decoded as { role?: unknown }).role === 'string'
     ) {
+      const rawRole = (decoded as { role: UserRole }).role
+      const rawRoles = (decoded as { roles?: unknown }).roles
+      const roles = Array.isArray(rawRoles)
+        ? rawRoles.filter((r): r is string => typeof r === 'string')
+        : [rawRole]
       return {
         sub: decoded.sub,
-        role: (decoded as { role: UserRole }).role,
+        role: rawRole,
+        roles: roles.length > 0 ? roles : [rawRole],
       }
     }
     return null
@@ -182,7 +253,7 @@ function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): voi
     sendError(res, 401, 'INVALID_TOKEN', 'Invalid or expired token')
     return
   }
-  const user = usersById.get(payload.sub)
+  const user = getUserById(payload.sub)
   if (!user) {
     sendError(res, 401, 'INVALID_TOKEN', 'Invalid or expired token')
     return
@@ -195,11 +266,12 @@ function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): voi
   next()
 }
 
-function requireRole(...roles: UserRole[]) {
+function checkPermission(permissionName: string) {
   return (req: AuthedRequest, res: Response, next: NextFunction): void => {
     requireAuth(req, res, () => {
-      if (!req.currentUser || !roles.includes(req.currentUser.role)) {
-        sendError(res, 403, 'FORBIDDEN', 'Insufficient role')
+      const currentUser = req.currentUser
+      if (!currentUser || !currentUser.permissions.includes(permissionName)) {
+        sendError(res, 403, 'FORBIDDEN', `Missing required permission: ${permissionName}`)
         return
       }
       next()
@@ -308,6 +380,30 @@ const createAdminSchema = z.object({
   phone_number: z.string().trim().max(50).optional().default(''),
 })
 
+const roleCreateSchema = z.object({
+  code: z
+    .string()
+    .trim()
+    .min(2)
+    .max(40)
+    .regex(/^[a-z][a-z0-9_]*$/, 'Role code must be lowercase alphanumeric with underscores'),
+  name_fa: z.string().trim().min(1).max(100),
+  name_en: z.string().trim().min(1).max(100),
+  description: z.string().trim().max(300).optional().default(''),
+  permissions: z.array(z.string().min(1)).max(100),
+})
+
+const roleUpdateSchema = z.object({
+  name_fa: z.string().trim().min(1).max(100).optional(),
+  name_en: z.string().trim().min(1).max(100).optional(),
+  description: z.string().trim().max(300).optional(),
+  permissions: z.array(z.string().min(1)).max(100),
+})
+
+const userRolesUpdateSchema = z.object({
+  roles: z.array(z.string().trim().min(1)).min(1).max(10),
+})
+
 const instructorRejectSchema = z.object({
   reason: z.string().trim().max(1000).optional(),
 })
@@ -412,9 +508,9 @@ const upload = multer({
 })
 
 function enrichBooking(booking: BookingRecord) {
-  const instructor = usersById.get(booking.instructor_id)
-  const student = usersById.get(booking.student_id)
-  const review = Array.from(reviewsById.values()).find((r) => r.booking_id === booking.id) ?? null
+  const instructor = getUserById(booking.instructor_id)
+  const student = getUserById(booking.student_id)
+  const review = getReviewByBookingId(booking.id)
   return {
     ...booking,
     instructor_name: instructor?.full_name.trim() || instructor?.email.split('@')[0] || 'مدرس',
@@ -431,8 +527,8 @@ function enrichBooking(booking: BookingRecord) {
 }
 
 function enrichHomework(hw: HomeworkRecord) {
-  const instructor = usersById.get(hw.instructor_id)
-  const student = usersById.get(hw.student_id)
+  const instructor = getUserById(hw.instructor_id)
+  const student = getUserById(hw.student_id)
   const nowMs = Date.now()
   const dueMs = new Date(hw.due_at).getTime()
   const effectiveStatus =
@@ -443,16 +539,6 @@ function enrichHomework(hw: HomeworkRecord) {
     instructor_name: instructor?.full_name.trim() || instructor?.email.split('@')[0] || 'مدرس',
     student_name: student?.full_name.trim() || student?.email.split('@')[0] || 'زبان‌آموز',
   }
-}
-
-function isStudentAssignedToInstructor(instructorId: string, studentId: string): boolean {
-  for (const b of bookingsById.values()) {
-    if (b.instructor_id === instructorId && b.student_id === studentId) return true
-  }
-  for (const h of homeworkById.values()) {
-    if (h.instructor_id === instructorId && h.student_id === studentId) return true
-  }
-  return false
 }
 
 const app = express()
@@ -470,11 +556,11 @@ app.use((req: Request, res: Response, next: NextFunction) => {
     return
   }
   const token = decodeTokenFromHeader(req.headers.authorization)
-  if (token?.role === 'admin') {
+  if (token && (token.role === 'admin' || token.roles.includes('admin'))) {
     next()
     return
   }
-  if (platformSettings.maintenance_mode) {
+  if (getPlatformSettings().maintenance_mode) {
     sendError(res, 503, 'MAINTENANCE_MODE', MAINTENANCE_MESSAGE)
     return
   }
@@ -482,7 +568,7 @@ app.use((req: Request, res: Response, next: NextFunction) => {
 })
 
 app.get('/health', (_req, res) => {
-  res.json({ status: 'ok' })
+  res.json({ status: 'ok', database: 'sqlite' })
 })
 
 // Auth routes
@@ -493,7 +579,7 @@ app.post('/api/v1/auth/register', (req, res) => {
     return
   }
   const email = parsed.data.email.toLowerCase()
-  if (usersByEmail.has(email)) {
+  if (getUserByEmail(email)) {
     sendError(res, 409, 'EMAIL_EXISTS', 'Email already registered')
     return
   }
@@ -501,8 +587,9 @@ app.post('/api/v1/auth/register', (req, res) => {
     email,
     password: parsed.data.password,
     role: parsed.data.role,
+    roles: [parsed.data.role],
   })
-  if (user.role === 'student') {
+  if (user.roles.includes('student')) {
     createNotification({
       user_id: user.id,
       title: 'خوش آمدید به مؤسسه آموزش آنلاین',
@@ -525,7 +612,7 @@ app.post('/api/v1/auth/login', (req, res) => {
     return
   }
   const email = parsed.data.email.toLowerCase()
-  const user = usersByEmail.get(email)
+  const user = getUserByEmail(email)
   if (!user || !bcrypt.compareSync(parsed.data.password, user.hashed_password)) {
     sendError(res, 401, 'INVALID_CREDENTIALS', 'Invalid email or password')
     return
@@ -548,7 +635,7 @@ app.post('/api/v1/auth/forgot-password', (req, res) => {
     return
   }
   const normalizedEmail = parsed.data.email.toLowerCase()
-  const matched = usersByEmail.get(normalizedEmail)
+  const matched = getUserByEmail(normalizedEmail)
   if (matched) {
     recordAuditEvent({
       actor: matched,
@@ -559,18 +646,17 @@ app.post('/api/v1/auth/forgot-password', (req, res) => {
       after: { email: matched.email },
     })
   }
-  // Always return uniform success message to avoid account enumeration
   res.json({
     ok: true,
     message: 'If this email is registered, password reset instructions have been sent.',
   })
 })
 
-app.get('/api/v1/auth/me', requireAuth, (req: AuthedRequest, res) => {
+app.get('/api/v1/auth/me', checkPermission('profile:read'), (req: AuthedRequest, res) => {
   res.json(toUserResponse(req.currentUser!))
 })
 
-app.put('/api/v1/auth/profile', requireAuth, (req: AuthedRequest, res) => {
+app.put('/api/v1/auth/profile', checkPermission('profile:update'), (req: AuthedRequest, res) => {
   const parsed = profileUpdateSchema.safeParse(req.body)
   if (!parsed.success) {
     sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
@@ -580,12 +666,15 @@ app.put('/api/v1/auth/profile', requireAuth, (req: AuthedRequest, res) => {
   const dataRecord = parsed.data as Record<string, unknown>
   const suppliedKeys = Object.keys(dataRecord)
   const forbidden: string[] = []
+  const isInstructor = currentUser.roles.includes('instructor')
+  const isStudent = currentUser.roles.includes('student')
+
   for (const key of suppliedKeys) {
     if (dataRecord[key] === undefined) continue
-    if (currentUser.role !== 'instructor' && INSTRUCTOR_ONLY_FIELDS.has(key)) {
+    if (!isInstructor && INSTRUCTOR_ONLY_FIELDS.has(key)) {
       forbidden.push(key)
     }
-    if (currentUser.role !== 'student' && STUDENT_ONLY_FIELDS.has(key)) {
+    if (!isStudent && STUDENT_ONLY_FIELDS.has(key)) {
       forbidden.push(key)
     }
   }
@@ -596,20 +685,14 @@ app.put('/api/v1/auth/profile', requireAuth, (req: AuthedRequest, res) => {
     return
   }
 
-  const userRecord = currentUser as unknown as Record<string, unknown>
-  for (const key of suppliedKeys) {
-    const val = dataRecord[key]
-    if (val !== undefined) {
-      userRecord[key] = val
-    }
-  }
-  res.json(toUserResponse(currentUser))
+  const updated = updateUser(currentUser.id, parsed.data)
+  res.json(toUserResponse(updated ?? currentUser))
 })
 
 // Uploads
 app.post(
   '/api/v1/uploads/avatar',
-  requireAuth,
+  checkPermission('profile:update'),
   (req, res, next) => {
     upload.single('file')(req, res, (err) => {
       if (err) {
@@ -647,7 +730,7 @@ app.post(
 
 app.post(
   '/api/v1/uploads/resume',
-  requireRole('instructor'),
+  checkPermission('instructor:resume'),
   (req, res, next) => {
     upload.single('file')(req, res, (err) => {
       if (err) {
@@ -679,7 +762,7 @@ app.post(
     const storedName = `${crypto.randomUUID().replace(/-/g, '')}${finalExt}`
     fs.writeFileSync(path.join(RESUMES_DIR, storedName), file.buffer)
     const cleanName = path.basename(file.originalname || storedName).slice(0, 200)
-    req.currentUser!.resume_file_name = cleanName
+    updateUser(req.currentUser!.id, { resume_file_name: cleanName })
     res.status(201).json({
       resume_file_name: cleanName,
       url: `/media/resumes/${storedName}`,
@@ -703,15 +786,12 @@ function sanitizeComplaintForUser(complaint: ComplaintRecord) {
   }
 }
 
-app.get('/api/v1/complaints/mine', requireAuth, (req: AuthedRequest, res) => {
-  const mine = Array.from(complaintsById.values())
-    .filter((c) => c.user_id === req.currentUser!.id)
-    .sort((a, b) => b.created_at.localeCompare(a.created_at))
-    .map(sanitizeComplaintForUser)
+app.get('/api/v1/complaints/mine', checkPermission('support:submit'), (req: AuthedRequest, res) => {
+  const mine = listComplaints(req.currentUser!.id).map(sanitizeComplaintForUser)
   res.json(mine)
 })
 
-app.post('/api/v1/complaints', requireAuth, (req: AuthedRequest, res) => {
+app.post('/api/v1/complaints', checkPermission('support:submit'), (req: AuthedRequest, res) => {
   const parsed = complaintCreateSchema.safeParse(req.body)
   if (!parsed.success) {
     sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
@@ -729,7 +809,7 @@ app.post('/api/v1/complaints', requireAuth, (req: AuthedRequest, res) => {
     responded_at: null,
     created_at: new Date().toISOString(),
   }
-  complaintsById.set(complaint.id, complaint)
+  insertComplaint(complaint)
   createNotification({
     user_id: req.currentUser!.id,
     title: 'تیکت پشتیبانی ثبت شد',
@@ -740,54 +820,56 @@ app.post('/api/v1/complaints', requireAuth, (req: AuthedRequest, res) => {
   res.status(201).json(sanitizeComplaintForUser(complaint))
 })
 
-// Public-authed Taxonomy endpoint (FR-A-04)
-app.get('/api/v1/taxonomy', requireAuth, (_req, res) => {
-  const items = Array.from(taxonomyById.values()).filter((item) => item.active)
-  res.json(items)
+// Public-authed Taxonomy endpoint
+app.get('/api/v1/taxonomy', checkPermission('taxonomy:view'), (_req, res) => {
+  res.json(listTaxonomy(true))
 })
 
 // Notifications
-app.get('/api/v1/notifications', requireAuth, (req: AuthedRequest, res) => {
-  const items = Array.from(notificationsById.values())
-    .filter((n) => n.user_id === req.currentUser!.id)
-    .sort((a, b) => b.created_at.localeCompare(a.created_at))
-  res.json(items)
+app.get('/api/v1/notifications', checkPermission('notifications:manage'), (req: AuthedRequest, res) => {
+  res.json(listNotifications(req.currentUser!.id))
 })
 
-app.patch('/api/v1/notifications/:notificationId/read', requireAuth, (req: AuthedRequest, res) => {
-  const item = notificationsById.get(String(req.params.notificationId))
-  if (!item || item.user_id !== req.currentUser!.id) {
-    sendError(res, 404, 'NOT_FOUND', 'Notification not found')
-    return
-  }
-  item.is_read = true
-  res.json(item)
-})
-
-app.post('/api/v1/notifications/read-all', requireAuth, (req: AuthedRequest, res) => {
-  for (const item of notificationsById.values()) {
-    if (item.user_id === req.currentUser!.id) {
-      item.is_read = true
+app.patch(
+  '/api/v1/notifications/:notificationId/read',
+  checkPermission('notifications:manage'),
+  (req: AuthedRequest, res) => {
+    const item = getNotificationById(String(req.params.notificationId))
+    if (!item || item.user_id !== req.currentUser!.id) {
+      sendError(res, 404, 'NOT_FOUND', 'Notification not found')
+      return
     }
-  }
-  res.json({ ok: true })
-})
+    markNotificationRead(item.id)
+    item.is_read = true
+    res.json(item)
+  },
+)
+
+app.post(
+  '/api/v1/notifications/read-all',
+  checkPermission('notifications:manage'),
+  (req: AuthedRequest, res) => {
+    markAllNotificationsRead(req.currentUser!.id)
+    res.json({ ok: true })
+  },
+)
 
 // Dashboard stats
-app.get('/api/v1/dashboard/admin/stats', requireRole('admin'), (_req, res) => {
-  const users = Array.from(usersById.values())
-  const pendingInstructors = users.filter((u) => u.role === 'instructor' && !u.is_approved).length
-  const openComplaints = Array.from(complaintsById.values()).filter(
-    (c) => c.status === 'open',
+app.get('/api/v1/dashboard/admin/stats', checkPermission('admin:dashboard'), (_req, res) => {
+  const users = listUsers()
+  const pendingInstructors = users.filter(
+    (u) => u.roles.includes('instructor') && !u.is_approved,
   ).length
-  const allBookings = Array.from(bookingsById.values())
+  const openComplaints = listComplaints().filter((c) => c.status === 'open').length
+  const allBookings = listBookings()
   const activeClasses = allBookings.filter(
     (b) => b.status === 'confirmed' || b.status === 'rescheduled',
   ).length
   const completedBookings = allBookings.filter((b) => b.status === 'completed')
+  const settings = getPlatformSettings()
   const totalRevenue = completedBookings.reduce((sum, booking) => {
-    const instructor = usersById.get(booking.instructor_id)
-    const rate = instructor?.hourly_rate || platformSettings.default_hourly_rate || 0
+    const instructor = getUserById(booking.instructor_id)
+    const rate = instructor?.hourly_rate || settings.default_hourly_rate || 0
     const durationHours = Math.max(
       0.5,
       (Date.parse(booking.end_at) - Date.parse(booking.start_at)) / 3600000 || 1,
@@ -805,178 +887,173 @@ app.get('/api/v1/dashboard/admin/stats', requireRole('admin'), (_req, res) => {
     uptime_percent: 99.9,
     active_users_count: activeUsersCount,
     total_revenue: totalRevenue,
-    currency: platformSettings.currency,
+    currency: settings.currency,
   })
 })
 
-app.get('/api/v1/dashboard/instructor/stats', requireRole('instructor'), (req: AuthedRequest, res) => {
-  const instructor = req.currentUser!
-  const instructorId = instructor.id
-  const myBookings = Array.from(bookingsById.values()).filter((b) => b.instructor_id === instructorId)
-  const todayStr = new Date().toISOString().slice(0, 10)
-  const upcomingBookings = myBookings
-    .filter((b) => b.status === 'confirmed' || b.status === 'rescheduled')
-    .sort((a, b) => a.start_at.localeCompare(b.start_at))
-    .map(enrichBooking)
+app.get(
+  '/api/v1/dashboard/instructor/stats',
+  checkPermission('instructor:dashboard'),
+  (req: AuthedRequest, res) => {
+    const instructor = req.currentUser!
+    const instructorId = instructor.id
+    const myBookings = listBookings({ instructorId })
+    const todayStr = new Date().toISOString().slice(0, 10)
+    const upcomingBookings = myBookings
+      .filter((b) => b.status === 'confirmed' || b.status === 'rescheduled')
+      .sort((a, b) => a.start_at.localeCompare(b.start_at))
+      .map(enrichBooking)
 
-  const todayClasses = upcomingBookings.filter((b) => b.start_at.slice(0, 10) === todayStr).length
-  const completedBookings = myBookings.filter((b) => b.status === 'completed')
+    const todayClasses = upcomingBookings.filter((b) => b.start_at.slice(0, 10) === todayStr).length
+    const completedBookings = myBookings.filter((b) => b.status === 'completed')
 
-  const pendingHomeworkItems = Array.from(homeworkById.values())
-    .filter(
-      (h) =>
-        h.instructor_id === instructorId &&
-        (h.status === 'submitted' || h.status === 'late_submitted'),
-    )
-    .sort((a, b) => (b.submitted_at ?? b.created_at).localeCompare(a.submitted_at ?? a.created_at))
-    .map(enrichHomework)
+    const pendingHomeworkItems = listHomework({ instructorId })
+      .filter((h) => h.status === 'submitted' || h.status === 'late_submitted')
+      .sort((a, b) => (b.submitted_at ?? b.created_at).localeCompare(a.submitted_at ?? a.created_at))
+      .map(enrichHomework)
 
-  const uniqueStudents = new Set(myBookings.map((b) => b.student_id)).size
-  const ratingStats = getInstructorRatingStats(instructorId)
-  const openSlotsCount = getInstructorSlots(instructorId).filter(
-    (s) => !s.is_booked && new Date(s.start_at).getTime() > Date.now(),
-  ).length
-
-  const rate = instructor.hourly_rate || platformSettings.default_hourly_rate
-  const commissionRate = platformSettings.commission_rate
-  const grossEarnings = completedBookings.length * rate
-  const netEarnings = Math.round(grossEarnings * (1 - commissionRate / 100))
-
-  const currentMonthPrefix = new Date().toISOString().slice(0, 7)
-  const monthlyCompletedCount = completedBookings.filter(
-    (b) => b.start_at.slice(0, 7) === currentMonthPrefix,
-  ).length
-  const monthlyGross = monthlyCompletedCount * rate
-  const monthlyEarnings = Math.round(monthlyGross * (1 - commissionRate / 100))
-
-  const hoursTaught = Number(
-    completedBookings
-      .reduce((sum, b) => {
-        const diff = (Date.parse(b.end_at) - Date.parse(b.start_at)) / 3600000
-        return sum + (Number.isFinite(diff) && diff > 0 ? diff : 1)
-      }, 0)
-      .toFixed(1),
-  )
-
-  const dailyClasses7d: Array<{ date: string; count: number }> = []
-  for (let offset = 6; offset >= 0; offset -= 1) {
-    const dayDate = new Date(Date.now() - offset * 86400000).toISOString().slice(0, 10)
-    const count = myBookings.filter(
-      (b) =>
-        b.start_at.slice(0, 10) === dayDate &&
-        b.status !== 'cancelled_by_student' &&
-        b.status !== 'cancelled_by_instructor',
+    const uniqueStudents = new Set(myBookings.map((b) => b.student_id)).size
+    const ratingStats = getInstructorRatingStats(instructorId)
+    const openSlotsCount = getInstructorSlots(instructorId).filter(
+      (s) => !s.is_booked && new Date(s.start_at).getTime() > Date.now(),
     ).length
-    dailyClasses7d.push({ date: dayDate, count })
-  }
 
-  const recentReviews = Array.from(reviewsById.values())
-    .filter((r) => r.instructor_id === instructorId)
-    .sort((a, b) => b.created_at.localeCompare(a.created_at))
-    .slice(0, 3)
+    const settings = getPlatformSettings()
+    const rate = instructor.hourly_rate || settings.default_hourly_rate
+    const commissionRate = settings.commission_rate
+    const grossEarnings = completedBookings.length * rate
+    const netEarnings = Math.round(grossEarnings * (1 - commissionRate / 100))
 
-  res.json({
-    today_classes: todayClasses,
-    pending_grading: pendingHomeworkItems.length,
-    total_students: uniqueStudents,
-    upcoming_bookings: upcomingBookings,
-    pending_homework_list: pendingHomeworkItems.slice(0, 4),
-    average_rating: ratingStats.average_rating,
-    review_count: ratingStats.review_count,
-    completed_classes: completedBookings.length,
-    hours_taught: hoursTaught,
-    gross_earnings: grossEarnings,
-    monthly_earnings: monthlyEarnings,
-    commission_rate: commissionRate,
-    net_earnings: netEarnings,
-    currency: platformSettings.currency,
-    open_slots_count: openSlotsCount,
-    daily_classes_7d: dailyClasses7d,
-    recent_reviews: recentReviews,
-    rejection_reason: instructor.rejection_reason,
-    approval_checklist: {
-      has_profile_info: Boolean(instructor.full_name.trim() && instructor.bio.trim()),
-      has_resume: Boolean(instructor.resume_file_name.trim() || instructor.short_summary.trim()),
-      has_rate_and_languages: instructor.hourly_rate > 0 && instructor.teaching_languages.length > 0,
-      has_open_slots: openSlotsCount > 0,
-    },
-  })
-})
+    const currentMonthPrefix = new Date().toISOString().slice(0, 7)
+    const monthlyCompletedCount = completedBookings.filter(
+      (b) => b.start_at.slice(0, 7) === currentMonthPrefix,
+    ).length
+    const monthlyGross = monthlyCompletedCount * rate
+    const monthlyEarnings = Math.round(monthlyGross * (1 - commissionRate / 100))
 
-app.get('/api/v1/dashboard/student/stats', requireRole('student'), (req: AuthedRequest, res) => {
-  const studentId = req.currentUser!.id
-  const myBookings = Array.from(bookingsById.values()).filter((b) => b.student_id === studentId)
-  const upcomingList = myBookings
-    .filter((b) => b.status === 'confirmed' || b.status === 'rescheduled')
-    .sort((a, b) => a.start_at.localeCompare(b.start_at))
+    const hoursTaught = Number(
+      completedBookings
+        .reduce((sum, b) => {
+          const diff = (Date.parse(b.end_at) - Date.parse(b.start_at)) / 3600000
+          return sum + (Number.isFinite(diff) && diff > 0 ? diff : 1)
+        }, 0)
+        .toFixed(1),
+    )
 
-  const completedBookings = myBookings.filter((b) => b.status === 'completed')
-  const completedClasses = completedBookings.length
+    const dailyClasses7d: Array<{ date: string; count: number }> = []
+    for (let offset = 6; offset >= 0; offset -= 1) {
+      const dayDate = new Date(Date.now() - offset * 86400000).toISOString().slice(0, 10)
+      const count = myBookings.filter(
+        (b) =>
+          b.start_at.slice(0, 10) === dayDate &&
+          b.status !== 'cancelled_by_student' &&
+          b.status !== 'cancelled_by_instructor',
+      ).length
+      dailyClasses7d.push({ date: dayDate, count })
+    }
 
-  const myHomework = Array.from(homeworkById.values())
-    .filter((h) => h.student_id === studentId)
-    .map(enrichHomework)
-  const pendingHomeworkList = myHomework.filter(
-    (h) => h.status === 'published' || h.status === 'overdue' || h.status === 'returned_for_revision',
-  )
-  const submittedOrGradedCount = myHomework.filter(
-    (h) => h.status === 'submitted' || h.status === 'late_submitted' || h.status === 'graded',
-  ).length
+    const recentReviews = listReviews({ instructorId }).slice(0, 3)
 
-  const gradedScores = myHomework
-    .filter((h) => h.grade !== null)
-    .map((h) => h.grade as number)
-  const evalScores = Array.from(evaluationsById.values())
-    .filter((e) => e.student_id === studentId)
-    .map((e) => e.score)
-  const allScores = [...gradedScores, ...evalScores]
-  const averageGrade =
-    allScores.length > 0
-      ? Number((allScores.reduce((acc, s) => acc + s, 0) / allScores.length).toFixed(1))
-      : 0.0
-
-  const weakAreasCount = Array.from(weakAreasById.values()).filter(
-    (w) => w.student_id === studentId && !w.completed,
-  ).length
-
-  const courseProgressPercent = Math.min(
-    100,
-    Math.round(((completedClasses * 2 + submittedOrGradedCount) / 16) * 100),
-  )
-
-  const weeklyStudyHours: Array<{ date: string; hours: number }> = []
-  for (let offset = 6; offset >= 0; offset -= 1) {
-    const dayDate = new Date(Date.now() - offset * 86400000).toISOString().slice(0, 10)
-    const classHours = myBookings
-      .filter((b) => b.status === 'completed' && b.start_at.slice(0, 10) === dayDate)
-      .reduce((sum, b) => {
-        const diff = (Date.parse(b.end_at) - Date.parse(b.start_at)) / 3600000
-        return sum + (Number.isFinite(diff) && diff > 0 ? diff : 1)
-      }, 0)
-    const hwHours = myHomework
-      .filter((h) => h.submitted_at && h.submitted_at.slice(0, 10) === dayDate)
-      .length * 0.5
-    weeklyStudyHours.push({
-      date: dayDate,
-      hours: Number((classHours + hwHours).toFixed(1)),
+    res.json({
+      today_classes: todayClasses,
+      pending_grading: pendingHomeworkItems.length,
+      total_students: uniqueStudents,
+      upcoming_bookings: upcomingBookings,
+      pending_homework_list: pendingHomeworkItems.slice(0, 4),
+      average_rating: ratingStats.average_rating,
+      review_count: ratingStats.review_count,
+      completed_classes: completedBookings.length,
+      hours_taught: hoursTaught,
+      gross_earnings: grossEarnings,
+      monthly_earnings: monthlyEarnings,
+      commission_rate: commissionRate,
+      net_earnings: netEarnings,
+      currency: settings.currency,
+      open_slots_count: openSlotsCount,
+      daily_classes_7d: dailyClasses7d,
+      recent_reviews: recentReviews,
+      rejection_reason: instructor.rejection_reason,
+      approval_checklist: {
+        has_profile_info: Boolean(instructor.full_name.trim() && instructor.bio.trim()),
+        has_resume: Boolean(instructor.resume_file_name.trim() || instructor.short_summary.trim()),
+        has_rate_and_languages:
+          instructor.hourly_rate > 0 && instructor.teaching_languages.length > 0,
+        has_open_slots: openSlotsCount > 0,
+      },
     })
-  }
+  },
+)
 
-  res.json({
-    upcoming_classes: upcomingList.length,
-    pending_homework: pendingHomeworkList.length,
-    average_grade: averageGrade,
-    completed_classes: completedClasses,
-    weak_areas_count: weakAreasCount,
-    course_progress_percent: courseProgressPercent,
-    weekly_study_hours: weeklyStudyHours,
-    next_class: upcomingList[0] ? enrichBooking(upcomingList[0]) : null,
-    recent_homework: pendingHomeworkList.slice(0, 3),
-  })
-})
+app.get(
+  '/api/v1/dashboard/student/stats',
+  checkPermission('student:dashboard'),
+  (req: AuthedRequest, res) => {
+    const studentId = req.currentUser!.id
+    const myBookings = listBookings({ studentId })
+    const upcomingList = myBookings
+      .filter((b) => b.status === 'confirmed' || b.status === 'rescheduled')
+      .sort((a, b) => a.start_at.localeCompare(b.start_at))
+
+    const completedBookings = myBookings.filter((b) => b.status === 'completed')
+    const completedClasses = completedBookings.length
+
+    const myHomework = listHomework({ studentId }).map(enrichHomework)
+    const pendingHomeworkList = myHomework.filter(
+      (h) => h.status === 'published' || h.status === 'overdue' || h.status === 'returned_for_revision',
+    )
+    const submittedOrGradedCount = myHomework.filter(
+      (h) => h.status === 'submitted' || h.status === 'late_submitted' || h.status === 'graded',
+    ).length
+
+    const gradedScores = myHomework.filter((h) => h.grade !== null).map((h) => h.grade as number)
+    const evalScores = listEvaluations({ studentId }).map((e) => e.score)
+    const allScores = [...gradedScores, ...evalScores]
+    const averageGrade =
+      allScores.length > 0
+        ? Number((allScores.reduce((acc, s) => acc + s, 0) / allScores.length).toFixed(1))
+        : 0.0
+
+    const weakAreasCount = listWeakAreas({ studentId }).filter((w) => !w.completed).length
+
+    const courseProgressPercent = Math.min(
+      100,
+      Math.round(((completedClasses * 2 + submittedOrGradedCount) / 16) * 100),
+    )
+
+    const weeklyStudyHours: Array<{ date: string; hours: number }> = []
+    for (let offset = 6; offset >= 0; offset -= 1) {
+      const dayDate = new Date(Date.now() - offset * 86400000).toISOString().slice(0, 10)
+      const classHours = myBookings
+        .filter((b) => b.status === 'completed' && b.start_at.slice(0, 10) === dayDate)
+        .reduce((sum, b) => {
+          const diff = (Date.parse(b.end_at) - Date.parse(b.start_at)) / 3600000
+          return sum + (Number.isFinite(diff) && diff > 0 ? diff : 1)
+        }, 0)
+      const hwHours =
+        myHomework.filter((h) => h.submitted_at && h.submitted_at.slice(0, 10) === dayDate).length *
+        0.5
+      weeklyStudyHours.push({
+        date: dayDate,
+        hours: Number((classHours + hwHours).toFixed(1)),
+      })
+    }
+
+    res.json({
+      upcoming_classes: upcomingList.length,
+      pending_homework: pendingHomeworkList.length,
+      average_grade: averageGrade,
+      completed_classes: completedClasses,
+      weak_areas_count: weakAreasCount,
+      course_progress_percent: courseProgressPercent,
+      weekly_study_hours: weeklyStudyHours,
+      next_class: upcomingList[0] ? enrichBooking(upcomingList[0]) : null,
+      recent_homework: pendingHomeworkList.slice(0, 3),
+    })
+  },
+)
 
 // Instructors discovery
-app.get('/api/v1/instructors', requireAuth, (req: AuthedRequest, res) => {
+app.get('/api/v1/instructors', checkPermission('instructors:discover'), (req: AuthedRequest, res) => {
   const rawSearch = typeof req.query.search === 'string' ? req.query.search.slice(0, 100) : ''
   const rawLanguage = typeof req.query.language === 'string' ? req.query.language.trim() : ''
   const rawSort = typeof req.query.sort === 'string' ? req.query.sort : 'default'
@@ -1001,8 +1078,8 @@ app.get('/api/v1/instructors', requireAuth, (req: AuthedRequest, res) => {
     }
   }
 
-  let instructors = Array.from(usersById.values()).filter(
-    (u) => u.role === 'instructor' && u.is_approved && u.is_active,
+  let instructors = listUsers().filter(
+    (u) => u.roles.includes('instructor') && u.is_approved && u.is_active,
   )
 
   if (maxPrice !== null) {
@@ -1025,7 +1102,7 @@ app.get('/api/v1/instructors', requireAuth, (req: AuthedRequest, res) => {
     )
   }
 
-  const studentFavs = favoritesByStudentId.get(req.currentUser!.id) ?? new Set<string>()
+  const studentFavs = new Set(listFavoriteIds(req.currentUser!.id))
 
   let enriched = instructors.map((u) => {
     const stats = getInstructorRatingStats(u.id)
@@ -1072,89 +1149,98 @@ app.get('/api/v1/instructors', requireAuth, (req: AuthedRequest, res) => {
   res.json(enriched)
 })
 
-app.get('/api/v1/instructors/:instructorId', requireAuth, (req: AuthedRequest, res) => {
-  const instructor = usersById.get(String(req.params.instructorId))
-  if (!instructor || instructor.role !== 'instructor' || !instructor.is_approved || !instructor.is_active) {
-    sendError(res, 404, 'NOT_FOUND', 'Instructor not found')
-    return
-  }
-  const stats = getInstructorRatingStats(instructor.id)
-  const studentFavs = favoritesByStudentId.get(req.currentUser!.id) ?? new Set<string>()
-  const slots = getInstructorSlots(instructor.id)
-  const reviews = Array.from(reviewsById.values())
-    .filter((r) => r.instructor_id === instructor.id && r.moderation_status === 'published')
-    .sort((a, b) => b.created_at.localeCompare(a.created_at))
+app.get(
+  '/api/v1/instructors/:instructorId',
+  checkPermission('instructors:discover'),
+  (req: AuthedRequest, res) => {
+    const instructor = getUserById(String(req.params.instructorId))
+    if (
+      !instructor ||
+      !instructor.roles.includes('instructor') ||
+      !instructor.is_approved ||
+      !instructor.is_active
+    ) {
+      sendError(res, 404, 'NOT_FOUND', 'Instructor not found')
+      return
+    }
+    const stats = getInstructorRatingStats(instructor.id)
+    const studentFavs = new Set(listFavoriteIds(req.currentUser!.id))
+    const slots = getInstructorSlots(instructor.id)
+    const reviews = listReviews({ instructorId: instructor.id, moderationStatus: 'published' })
 
-  res.json({
-    id: instructor.id,
-    full_name: instructor.full_name,
-    avatar_url: instructor.avatar_url,
-    short_summary: instructor.short_summary,
-    bio: instructor.bio,
-    teaching_languages: [...instructor.teaching_languages],
-    hourly_rate: instructor.hourly_rate,
-    average_rating: stats.average_rating,
-    review_count: stats.review_count,
-    years_of_experience: instructor.years_of_experience,
-    education_level: instructor.education_level,
-    is_favorite: studentFavs.has(instructor.id),
-    availability_slots: slots,
-    reviews,
-  })
-})
+    res.json({
+      id: instructor.id,
+      full_name: instructor.full_name,
+      avatar_url: instructor.avatar_url,
+      short_summary: instructor.short_summary,
+      bio: instructor.bio,
+      teaching_languages: [...instructor.teaching_languages],
+      hourly_rate: instructor.hourly_rate,
+      average_rating: stats.average_rating,
+      review_count: stats.review_count,
+      years_of_experience: instructor.years_of_experience,
+      education_level: instructor.education_level,
+      is_favorite: studentFavs.has(instructor.id),
+      availability_slots: slots,
+      reviews,
+    })
+  },
+)
 
 // Student Favorites
-app.get('/api/v1/student/favorites', requireRole('student'), (req: AuthedRequest, res) => {
-  const favs = favoritesByStudentId.get(req.currentUser!.id) ?? new Set<string>()
-  res.json(Array.from(favs))
+app.get('/api/v1/student/favorites', checkPermission('student:favorites'), (req: AuthedRequest, res) => {
+  res.json(listFavoriteIds(req.currentUser!.id))
 })
 
-app.post('/api/v1/student/favorites/:instructorId', requireRole('student'), (req: AuthedRequest, res) => {
-  const instructorId = String(req.params.instructorId)
-  const instructor = usersById.get(instructorId)
-  if (!instructor || instructor.role !== 'instructor' || !instructor.is_approved) {
-    sendError(res, 404, 'NOT_FOUND', 'Instructor not found')
-    return
-  }
-  let favs = favoritesByStudentId.get(req.currentUser!.id)
-  if (!favs) {
-    favs = new Set<string>()
-    favoritesByStudentId.set(req.currentUser!.id, favs)
-  }
-  favs.add(instructorId)
-  res.json({ instructor_id: instructorId, is_favorite: true })
-})
+app.post(
+  '/api/v1/student/favorites/:instructorId',
+  checkPermission('student:favorites'),
+  (req: AuthedRequest, res) => {
+    const instructorId = String(req.params.instructorId)
+    const instructor = getUserById(instructorId)
+    if (!instructor || !instructor.roles.includes('instructor') || !instructor.is_approved) {
+      sendError(res, 404, 'NOT_FOUND', 'Instructor not found')
+      return
+    }
+    addFavorite(req.currentUser!.id, instructorId)
+    res.json({ instructor_id: instructorId, is_favorite: true })
+  },
+)
 
-app.delete('/api/v1/student/favorites/:instructorId', requireRole('student'), (req: AuthedRequest, res) => {
-  const instructorId = String(req.params.instructorId)
-  const favs = favoritesByStudentId.get(req.currentUser!.id)
-  favs?.delete(instructorId)
-  res.json({ instructor_id: instructorId, is_favorite: false })
-})
+app.delete(
+  '/api/v1/student/favorites/:instructorId',
+  checkPermission('student:favorites'),
+  (req: AuthedRequest, res) => {
+    const instructorId = String(req.params.instructorId)
+    removeFavorite(req.currentUser!.id, instructorId)
+    res.json({ instructor_id: instructorId, is_favorite: false })
+  },
+)
 
 // Student Bookings & Sessions
-app.get('/api/v1/student/bookings', requireRole('student'), (req: AuthedRequest, res) => {
-  const studentId = req.currentUser!.id
-  const items = Array.from(bookingsById.values())
-    .filter((b) => b.student_id === studentId)
-    .sort((a, b) => a.start_at.localeCompare(b.start_at))
-    .map(enrichBooking)
+app.get('/api/v1/student/bookings', checkPermission('student:bookings'), (req: AuthedRequest, res) => {
+  const items = listBookings({ studentId: req.currentUser!.id }).map(enrichBooking)
   res.json(items)
 })
 
-app.post('/api/v1/student/bookings', requireRole('student'), (req: AuthedRequest, res) => {
+app.post('/api/v1/student/bookings', checkPermission('student:bookings'), (req: AuthedRequest, res) => {
   const parsed = bookingCreateSchema.safeParse(req.body)
   if (!parsed.success) {
     sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
     return
   }
   const student = req.currentUser!
-  const instructor = usersById.get(parsed.data.instructor_id)
-  if (!instructor || instructor.role !== 'instructor' || !instructor.is_approved || !instructor.is_active) {
+  const instructor = getUserById(parsed.data.instructor_id)
+  if (
+    !instructor ||
+    !instructor.roles.includes('instructor') ||
+    !instructor.is_approved ||
+    !instructor.is_active
+  ) {
     sendError(res, 404, 'NOT_FOUND', 'Instructor not found')
     return
   }
-  const slot = slotsById.get(parsed.data.slot_id)
+  const slot = getSlotById(parsed.data.slot_id)
   if (!slot || slot.instructor_id !== instructor.id) {
     sendError(res, 404, 'SLOT_NOT_FOUND', 'Availability slot not found')
     return
@@ -1169,21 +1255,13 @@ app.post('/api/v1/student/bookings', requireRole('student'), (req: AuthedRequest
     return
   }
 
-  // Prevent student overlapping booking at exact same start time
-  const hasConflict = Array.from(bookingsById.values()).some(
-    (b) =>
-      b.student_id === student.id &&
-      (b.status === 'confirmed' || b.status === 'rescheduled') &&
-      b.start_at === slot.start_at,
-  )
-  if (hasConflict) {
+  if (hasStudentBookingConflict(student.id, slot.start_at)) {
     sendError(res, 409, 'BOOKING_CONFLICT', 'You already have a class scheduled at this time')
     return
   }
 
   const bookingId = crypto.randomUUID()
-  slot.is_booked = true
-  slot.booked_by_booking_id = bookingId
+  updateSlotBooking(slot.id, true, bookingId)
 
   const primaryLanguage = instructor.teaching_languages[0] ?? 'زبان'
   const booking: BookingRecord = {
@@ -1211,19 +1289,14 @@ app.post('/api/v1/student/bookings', requireRole('student'), (req: AuthedRequest
     ],
     created_at: new Date().toISOString(),
   }
-  bookingsById.set(booking.id, booking)
+  insertBooking(booking)
 
-  // Add linked starter homework if student doesn't have an active one with this instructor yet
-  const hasActiveHwForInstructor = Array.from(homeworkById.values()).some(
-    (h) =>
-      h.student_id === student.id &&
-      h.instructor_id === instructor.id &&
-      h.status === 'published',
+  const hasActiveHwForInstructor = listHomework({ studentId: student.id }).some(
+    (h) => h.instructor_id === instructor.id && h.status === 'published',
   )
   if (!hasActiveHwForInstructor) {
-    const hwId = crypto.randomUUID()
-    homeworkById.set(hwId, {
-      id: hwId,
+    insertHomework({
+      id: crypto.randomUUID(),
       student_id: student.id,
       instructor_id: instructor.id,
       booking_id: booking.id,
@@ -1255,164 +1328,173 @@ app.post('/api/v1/student/bookings', requireRole('student'), (req: AuthedRequest
   res.status(201).json(enrichBooking(booking))
 })
 
-app.patch('/api/v1/student/bookings/:bookingId/cancel', requireRole('student'), (req: AuthedRequest, res) => {
-  const booking = bookingsById.get(String(req.params.bookingId))
-  if (!booking || booking.student_id !== req.currentUser!.id) {
-    sendError(res, 404, 'NOT_FOUND', 'Booking not found')
-    return
-  }
-  if (booking.status === 'completed' || booking.status === 'cancelled_by_student') {
-    sendError(res, 409, 'INVALID_TRANSITION', 'Booking cannot be cancelled in its current state')
-    return
-  }
-  booking.status = 'cancelled_by_student'
-  booking.session_status = 'cancelled'
+app.patch(
+  '/api/v1/student/bookings/:bookingId/cancel',
+  checkPermission('student:bookings'),
+  (req: AuthedRequest, res) => {
+    const booking = getBookingById(String(req.params.bookingId))
+    if (!booking || booking.student_id !== req.currentUser!.id) {
+      sendError(res, 404, 'NOT_FOUND', 'Booking not found')
+      return
+    }
+    if (booking.status === 'completed' || booking.status === 'cancelled_by_student') {
+      sendError(res, 409, 'INVALID_TRANSITION', 'Booking cannot be cancelled in its current state')
+      return
+    }
+    booking.status = 'cancelled_by_student'
+    booking.session_status = 'cancelled'
+    updateBooking(booking)
+    updateSlotBooking(booking.slot_id, false, null)
 
-  const slot = slotsById.get(booking.slot_id)
-  if (slot) {
-    slot.is_booked = false
-    slot.booked_by_booking_id = null
-  }
+    createNotification({
+      user_id: req.currentUser!.id,
+      title: 'لغو جلسه ثبت شد',
+      message: 'زمان رزروشده آزاد شد و می‌توانید در زمان دیگری کلاس را رزرو کنید.',
+      type: 'booking',
+      link: '/dashboard/classes',
+    })
 
-  createNotification({
-    user_id: req.currentUser!.id,
-    title: 'لغو جلسه ثبت شد',
-    message: 'زمان رزروشده آزاد شد و می‌توانید در زمان دیگری کلاس را رزرو کنید.',
-    type: 'booking',
-    link: '/dashboard/classes',
-  })
+    res.json(enrichBooking(booking))
+  },
+)
 
-  res.json(enrichBooking(booking))
-})
+app.patch(
+  '/api/v1/student/bookings/:bookingId/reschedule',
+  checkPermission('student:bookings'),
+  (req: AuthedRequest, res) => {
+    const parsed = bookingRescheduleSchema.safeParse(req.body)
+    if (!parsed.success) {
+      sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+      return
+    }
+    const booking = getBookingById(String(req.params.bookingId))
+    if (!booking || booking.student_id !== req.currentUser!.id) {
+      sendError(res, 404, 'NOT_FOUND', 'Booking not found')
+      return
+    }
+    if (booking.status === 'completed' || booking.status === 'cancelled_by_student') {
+      sendError(res, 409, 'INVALID_TRANSITION', 'Booking cannot be rescheduled')
+      return
+    }
+    const newSlot = getSlotById(parsed.data.new_slot_id)
+    if (!newSlot || newSlot.instructor_id !== booking.instructor_id) {
+      sendError(res, 404, 'SLOT_NOT_FOUND', 'New slot not found')
+      return
+    }
+    if (newSlot.is_booked) {
+      sendError(res, 409, 'SLOT_UNAVAILABLE', 'Selected slot is already booked')
+      return
+    }
 
-app.patch('/api/v1/student/bookings/:bookingId/reschedule', requireRole('student'), (req: AuthedRequest, res) => {
-  const parsed = bookingRescheduleSchema.safeParse(req.body)
-  if (!parsed.success) {
-    sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
-    return
-  }
-  const booking = bookingsById.get(String(req.params.bookingId))
-  if (!booking || booking.student_id !== req.currentUser!.id) {
-    sendError(res, 404, 'NOT_FOUND', 'Booking not found')
-    return
-  }
-  if (booking.status === 'completed' || booking.status === 'cancelled_by_student') {
-    sendError(res, 409, 'INVALID_TRANSITION', 'Booking cannot be rescheduled')
-    return
-  }
-  const newSlot = slotsById.get(parsed.data.new_slot_id)
-  if (!newSlot || newSlot.instructor_id !== booking.instructor_id) {
-    sendError(res, 404, 'SLOT_NOT_FOUND', 'New slot not found')
-    return
-  }
-  if (newSlot.is_booked) {
-    sendError(res, 409, 'SLOT_UNAVAILABLE', 'Selected slot is already booked')
-    return
-  }
+    updateSlotBooking(booking.slot_id, false, null)
+    updateSlotBooking(newSlot.id, true, booking.id)
 
-  const oldSlot = slotsById.get(booking.slot_id)
-  if (oldSlot) {
-    oldSlot.is_booked = false
-    oldSlot.booked_by_booking_id = null
-  }
+    booking.slot_id = newSlot.id
+    booking.start_at = newSlot.start_at
+    booking.end_at = newSlot.end_at
+    booking.status = 'rescheduled'
+    updateBooking(booking)
 
-  newSlot.is_booked = true
-  newSlot.booked_by_booking_id = booking.id
-  booking.slot_id = newSlot.id
-  booking.start_at = newSlot.start_at
-  booking.end_at = newSlot.end_at
-  booking.status = 'rescheduled'
+    createNotification({
+      user_id: req.currentUser!.id,
+      title: 'زمان کلاس تغییر یافت',
+      message: 'زمان جدید جلسه شما با موفقیت به‌روزرسانی شد.',
+      type: 'booking',
+      link: '/dashboard/classes',
+    })
 
-  createNotification({
-    user_id: req.currentUser!.id,
-    title: 'زمان کلاس تغییر یافت',
-    message: 'زمان جدید جلسه شما با موفقیت به‌روزرسانی شد.',
-    type: 'booking',
-    link: '/dashboard/classes',
-  })
+    res.json(enrichBooking(booking))
+  },
+)
 
-  res.json(enrichBooking(booking))
-})
+app.post(
+  '/api/v1/student/bookings/:bookingId/complete',
+  checkPermission('student:bookings'),
+  (req: AuthedRequest, res) => {
+    const booking = getBookingById(String(req.params.bookingId))
+    if (!booking || booking.student_id !== req.currentUser!.id) {
+      sendError(res, 404, 'NOT_FOUND', 'Booking not found')
+      return
+    }
+    if (booking.status === 'cancelled_by_student') {
+      sendError(res, 409, 'INVALID_TRANSITION', 'Cancelled booking cannot be completed')
+      return
+    }
+    booking.status = 'completed'
+    booking.session_status = 'completed'
+    booking.attendance = 'present'
+    booking.recording_url = `/media/recordings/${booking.id}.mp4`
+    updateBooking(booking)
 
-app.post('/api/v1/student/bookings/:bookingId/complete', requireRole('student'), (req: AuthedRequest, res) => {
-  const booking = bookingsById.get(String(req.params.bookingId))
-  if (!booking || booking.student_id !== req.currentUser!.id) {
-    sendError(res, 404, 'NOT_FOUND', 'Booking not found')
-    return
-  }
-  if (booking.status === 'cancelled_by_student') {
-    sendError(res, 409, 'INVALID_TRANSITION', 'Cancelled booking cannot be completed')
-    return
-  }
-  booking.status = 'completed'
-  booking.session_status = 'completed'
-  booking.attendance = 'present'
-  booking.recording_url = `/media/recordings/${booking.id}.mp4`
+    createNotification({
+      user_id: req.currentUser!.id,
+      title: 'جلسه آموزشی تکمیل شد',
+      message: 'اکنون می‌توانید به مدرس خود امتیاز دهید و فایل ضبط جلسه را مشاهده کنید.',
+      type: 'booking',
+      link: '/dashboard/classes',
+    })
 
-  createNotification({
-    user_id: req.currentUser!.id,
-    title: 'جلسه آموزشی تکمیل شد',
-    message: 'اکنون می‌توانید به مدرس خود امتیاز دهید و فایل ضبط جلسه را مشاهده کنید.',
-    type: 'booking',
-    link: '/dashboard/classes',
-  })
+    res.json(enrichBooking(booking))
+  },
+)
 
-  res.json(enrichBooking(booking))
-})
-
-app.post('/api/v1/student/bookings/:bookingId/review', requireRole('student'), (req: AuthedRequest, res) => {
-  const parsed = bookingReviewSchema.safeParse(req.body)
-  if (!parsed.success) {
-    sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
-    return
-  }
-  const booking = bookingsById.get(String(req.params.bookingId))
-  if (!booking || booking.student_id !== req.currentUser!.id) {
-    sendError(res, 404, 'NOT_FOUND', 'Booking not found')
-    return
-  }
-  if (booking.status !== 'completed') {
-    sendError(res, 409, 'INVALID_TRANSITION', 'Only completed sessions can be reviewed')
-    return
-  }
-  const duplicate = Array.from(reviewsById.values()).some((r) => r.booking_id === booking.id)
-  if (duplicate) {
-    sendError(res, 409, 'REVIEW_EXISTS', 'You have already reviewed this session')
-    return
-  }
-  const student = req.currentUser!
-  const review: ReviewRecord = {
-    id: crypto.randomUUID(),
-    booking_id: booking.id,
-    instructor_id: booking.instructor_id,
-    student_id: student.id,
-    student_name: student.full_name.trim() || student.email.split('@')[0],
-    rating: parsed.data.rating,
-    comment: parsed.data.comment,
-    moderation_status: 'published',
-    moderation_reason: null,
-    moderated_at: null,
-    created_at: new Date().toISOString(),
-  }
-  reviewsById.set(review.id, review)
-  res.status(201).json(review)
-})
+app.post(
+  '/api/v1/student/bookings/:bookingId/review',
+  checkPermission('student:bookings'),
+  (req: AuthedRequest, res) => {
+    const parsed = bookingReviewSchema.safeParse(req.body)
+    if (!parsed.success) {
+      sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+      return
+    }
+    const booking = getBookingById(String(req.params.bookingId))
+    if (!booking || booking.student_id !== req.currentUser!.id) {
+      sendError(res, 404, 'NOT_FOUND', 'Booking not found')
+      return
+    }
+    if (booking.status !== 'completed') {
+      sendError(res, 409, 'INVALID_TRANSITION', 'Only completed sessions can be reviewed')
+      return
+    }
+    if (getReviewByBookingId(booking.id)) {
+      sendError(res, 409, 'REVIEW_EXISTS', 'You have already reviewed this session')
+      return
+    }
+    const student = req.currentUser!
+    const review: ReviewRecord = {
+      id: crypto.randomUUID(),
+      booking_id: booking.id,
+      instructor_id: booking.instructor_id,
+      student_id: student.id,
+      student_name: student.full_name.trim() || student.email.split('@')[0],
+      rating: parsed.data.rating,
+      comment: parsed.data.comment,
+      moderation_status: 'published',
+      moderation_reason: null,
+      moderated_at: null,
+      created_at: new Date().toISOString(),
+    }
+    insertReview(review)
+    res.status(201).json(review)
+  },
+)
 
 app.post(
   '/api/v1/student/bookings/:bookingId/attendance-dispute',
-  requireRole('student'),
+  checkPermission('student:bookings'),
   (req: AuthedRequest, res) => {
     const parsed = attendanceDisputeSchema.safeParse(req.body)
     if (!parsed.success) {
       sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
       return
     }
-    const booking = bookingsById.get(String(req.params.bookingId))
+    const booking = getBookingById(String(req.params.bookingId))
     if (!booking || booking.student_id !== req.currentUser!.id) {
       sendError(res, 404, 'NOT_FOUND', 'Booking not found')
       return
     }
     booking.attendance_dispute_reason = parsed.data.reason
+    updateBooking(booking)
     createNotification({
       user_id: req.currentUser!.id,
       title: 'درخواست بررسی حضور و غیاب ثبت شد',
@@ -1425,52 +1507,53 @@ app.post(
 )
 
 // Student Homework
-app.get('/api/v1/student/homework', requireRole('student'), (req: AuthedRequest, res) => {
-  const studentId = req.currentUser!.id
-  const items = Array.from(homeworkById.values())
-    .filter((h) => h.student_id === studentId)
-    .sort((a, b) => b.created_at.localeCompare(a.created_at))
-    .map(enrichHomework)
+app.get('/api/v1/student/homework', checkPermission('student:homework'), (req: AuthedRequest, res) => {
+  const items = listHomework({ studentId: req.currentUser!.id }).map(enrichHomework)
   res.json(items)
 })
 
-app.post('/api/v1/student/homework/:homeworkId/submit', requireRole('student'), (req: AuthedRequest, res) => {
-  const parsed = homeworkSubmitSchema.safeParse(req.body)
-  if (!parsed.success) {
-    sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
-    return
-  }
-  const hw = homeworkById.get(String(req.params.homeworkId))
-  if (!hw || hw.student_id !== req.currentUser!.id) {
-    sendError(res, 404, 'NOT_FOUND', 'Homework not found')
-    return
-  }
-  if (hw.status === 'graded') {
-    sendError(res, 409, 'ALREADY_GRADED', 'Graded homework cannot be modified')
-    return
-  }
-  const dueMs = new Date(hw.due_at).getTime()
-  const isLate = Number.isFinite(dueMs) && Date.now() > dueMs
+app.post(
+  '/api/v1/student/homework/:homeworkId/submit',
+  checkPermission('student:homework'),
+  (req: AuthedRequest, res) => {
+    const parsed = homeworkSubmitSchema.safeParse(req.body)
+    if (!parsed.success) {
+      sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+      return
+    }
+    const hw = getHomeworkById(String(req.params.homeworkId))
+    if (!hw || hw.student_id !== req.currentUser!.id) {
+      sendError(res, 404, 'NOT_FOUND', 'Homework not found')
+      return
+    }
+    if (hw.status === 'graded') {
+      sendError(res, 409, 'ALREADY_GRADED', 'Graded homework cannot be modified')
+      return
+    }
+    const dueMs = new Date(hw.due_at).getTime()
+    const isLate = Number.isFinite(dueMs) && Date.now() > dueMs
 
-  hw.submission_text = parsed.data.submission_text
-  hw.submission_file_name = parsed.data.file_name ?? null
-  hw.submitted_at = new Date().toISOString()
-  hw.status = isLate ? 'late_submitted' : 'submitted'
+    hw.submission_text = parsed.data.submission_text
+    hw.submission_file_name = parsed.data.file_name ?? null
+    hw.submitted_at = new Date().toISOString()
+    hw.status = isLate ? 'late_submitted' : 'submitted'
+    updateHomework(hw)
 
-  createNotification({
-    user_id: req.currentUser!.id,
-    title: 'تکلیف ارسال شد',
-    message: `تکلیف «${hw.title}» با موفقیت تحویل داده شد.`,
-    type: 'homework',
-    link: '/dashboard/homework',
-  })
+    createNotification({
+      user_id: req.currentUser!.id,
+      title: 'تکلیف ارسال شد',
+      message: `تکلیف «${hw.title}» با موفقیت تحویل داده شد.`,
+      type: 'homework',
+      link: '/dashboard/homework',
+    })
 
-  res.json(enrichHomework(hw))
-})
+    res.json(enrichHomework(hw))
+  },
+)
 
 app.get(
   '/api/v1/student/instructors/:instructorId/messages',
-  requireRole('student'),
+  checkPermission('student:messages'),
   (req: AuthedRequest, res) => {
     const instructorId = String(req.params.instructorId)
     const studentId = req.currentUser!.id
@@ -1478,16 +1561,13 @@ app.get(
       sendError(res, 403, 'FORBIDDEN', 'Messaging is allowed only with your assigned instructors')
       return
     }
-    const thread = Array.from(messagesById.values())
-      .filter((m) => m.instructor_id === instructorId && m.student_id === studentId)
-      .sort((a, b) => a.created_at.localeCompare(b.created_at))
-    res.json(thread)
+    res.json(listMessages(instructorId, studentId))
   },
 )
 
 app.post(
   '/api/v1/student/instructors/:instructorId/messages',
-  requireRole('student'),
+  checkPermission('student:messages'),
   (req: AuthedRequest, res) => {
     const parsed = messageCreateSchema.safeParse(req.body)
     if (!parsed.success) {
@@ -1509,7 +1589,7 @@ app.post(
       body: parsed.data.body,
       created_at: new Date().toISOString(),
     }
-    messagesById.set(message.id, message)
+    insertMessage(message)
     createNotification({
       user_id: instructorId,
       title: 'پیام جدید از زبان‌آموز',
@@ -1522,31 +1602,25 @@ app.post(
 )
 
 // Student Progress & Weak Areas
-app.get('/api/v1/student/progress', requireRole('student'), (req: AuthedRequest, res) => {
+app.get('/api/v1/student/progress', checkPermission('student:progress'), (req: AuthedRequest, res) => {
   const student = req.currentUser!
-  const myEvaluations = Array.from(evaluationsById.values())
-    .filter((e) => e.student_id === student.id)
-    .sort((a, b) => b.created_at.localeCompare(a.created_at))
-    .map((e) => {
-      const instructor = usersById.get(e.instructor_id)
-      return {
-        ...e,
-        instructor_name: instructor?.full_name.trim() || instructor?.email.split('@')[0] || 'مدرس',
-      }
-    })
+  const myEvaluations = listEvaluations({ studentId: student.id }).map((e) => {
+    const instructor = getUserById(e.instructor_id)
+    return {
+      ...e,
+      instructor_name: instructor?.full_name.trim() || instructor?.email.split('@')[0] || 'مدرس',
+    }
+  })
 
-  const myWeakAreas = Array.from(weakAreasById.values())
-    .filter((w) => w.student_id === student.id)
-    .sort((a, b) => Number(a.completed) - Number(b.completed))
-    .map((w) => {
-      const instructor = usersById.get(w.instructor_id)
-      return {
-        ...w,
-        instructor_name: instructor?.full_name.trim() || instructor?.email.split('@')[0] || 'مدرس',
-      }
-    })
+  const myWeakAreas = listWeakAreas({ studentId: student.id }).map((w) => {
+    const instructor = getUserById(w.instructor_id)
+    return {
+      ...w,
+      instructor_name: instructor?.full_name.trim() || instructor?.email.split('@')[0] || 'مدرس',
+    }
+  })
 
-  const myBookings = Array.from(bookingsById.values()).filter((b) => b.student_id === student.id)
+  const myBookings = listBookings({ studentId: student.id })
   const completedSessions = myBookings.filter((b) => b.status === 'completed').length
   const attendanceSummary = {
     present: myBookings.filter((b) => b.attendance === 'present').length,
@@ -1589,19 +1663,20 @@ app.get('/api/v1/student/progress', requireRole('student'), (req: AuthedRequest,
 
 app.post(
   '/api/v1/student/weak-areas/:areaId/practice-toggle',
-  requireRole('student'),
+  checkPermission('student:progress'),
   (req: AuthedRequest, res) => {
-    const area = weakAreasById.get(String(req.params.areaId))
+    const area = getWeakAreaById(String(req.params.areaId))
     if (!area || area.student_id !== req.currentUser!.id) {
       sendError(res, 404, 'NOT_FOUND', 'Weak area not found')
       return
     }
     area.completed = !area.completed
+    updateWeakAreaCompleted(area.id, area.completed)
     res.json(area)
   },
 )
 
-// ==================== Instructor Routes (FR-P-01 .. FR-P-23) ====================
+// ==================== Instructor Routes ====================
 
 const slotCreateSchema = z.object({
   start_at: z.string().min(10),
@@ -1699,12 +1774,12 @@ const reviewModerationSchema = z.object({
   reason: z.string().trim().min(5).max(1000),
 })
 
-// Instructor Availability Slots (FR-P-04)
-app.get('/api/v1/instructor/slots', requireRole('instructor'), (req: AuthedRequest, res) => {
+// Instructor Availability Slots
+app.get('/api/v1/instructor/slots', checkPermission('instructor:slots'), (req: AuthedRequest, res) => {
   res.json(getInstructorSlots(req.currentUser!.id))
 })
 
-app.post('/api/v1/instructor/slots', requireRole('instructor'), (req: AuthedRequest, res) => {
+app.post('/api/v1/instructor/slots', checkPermission('instructor:slots'), (req: AuthedRequest, res) => {
   const parsed = slotCreateSchema.safeParse(req.body)
   if (!parsed.success) {
     sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
@@ -1719,11 +1794,9 @@ app.post('/api/v1/instructor/slots', requireRole('instructor'), (req: AuthedRequ
 
   const instructorId = req.currentUser!.id
   const existingSlots = getInstructorSlots(instructorId)
-  const existingTimeOff = Array.from(timeOffById.values()).filter(
-    (t) => t.instructor_id === instructorId,
-  )
+  const existingTimeOff = listInstructorTimeOff(instructorId)
 
-  const created: AvailabilitySlot[] = []
+  const pendingSlots: AvailabilitySlot[] = []
   for (let week = 0; week < parsed.data.repeat_weeks; week += 1) {
     const startMs = baseStart + week * 7 * 86_400_000
     const endMs = baseEnd + week * 7 * 86_400_000
@@ -1756,37 +1829,46 @@ app.post('/api/v1/instructor/slots', requireRole('instructor'), (req: AuthedRequ
       is_booked: false,
       booked_by_booking_id: null,
     }
-    slotsById.set(slot.id, slot)
     existingSlots.push(slot)
-    created.push(slot)
+    pendingSlots.push(slot)
   }
 
-  res.status(201).json(created)
-})
-
-app.delete('/api/v1/instructor/slots/:slotId', requireRole('instructor'), (req: AuthedRequest, res) => {
-  const slot = slotsById.get(String(req.params.slotId))
-  if (!slot || slot.instructor_id !== req.currentUser!.id) {
-    sendError(res, 404, 'SLOT_NOT_FOUND', 'Availability slot not found')
-    return
+  for (const slot of pendingSlots) {
+    insertSlot(slot)
   }
-  if (slot.is_booked) {
-    sendError(res, 409, 'SLOT_BOOKED', 'Booked slot cannot be deleted directly; manage the booking instead')
-    return
-  }
-  slotsById.delete(slot.id)
-  res.json({ ok: true, id: slot.id })
+
+  res.status(201).json(pendingSlots)
 })
 
-// Instructor Time-Off & Conflict Resolution (FR-P-16)
-app.get('/api/v1/instructor/time-off', requireRole('instructor'), (req: AuthedRequest, res) => {
-  const items = Array.from(timeOffById.values())
-    .filter((t) => t.instructor_id === req.currentUser!.id)
-    .sort((a, b) => a.start_at.localeCompare(b.start_at))
-  res.json(items)
+app.delete(
+  '/api/v1/instructor/slots/:slotId',
+  checkPermission('instructor:slots'),
+  (req: AuthedRequest, res) => {
+    const slot = getSlotById(String(req.params.slotId))
+    if (!slot || slot.instructor_id !== req.currentUser!.id) {
+      sendError(res, 404, 'SLOT_NOT_FOUND', 'Availability slot not found')
+      return
+    }
+    if (slot.is_booked) {
+      sendError(
+        res,
+        409,
+        'SLOT_BOOKED',
+        'Booked slot cannot be deleted directly; manage the booking instead',
+      )
+      return
+    }
+    deleteSlot(slot.id)
+    res.json({ ok: true, id: slot.id })
+  },
+)
+
+// Instructor Time-Off & Conflict Resolution
+app.get('/api/v1/instructor/time-off', checkPermission('instructor:slots'), (req: AuthedRequest, res) => {
+  res.json(listInstructorTimeOff(req.currentUser!.id))
 })
 
-app.post('/api/v1/instructor/time-off', requireRole('instructor'), (req: AuthedRequest, res) => {
+app.post('/api/v1/instructor/time-off', checkPermission('instructor:slots'), (req: AuthedRequest, res) => {
   const parsed = timeOffCreateSchema.safeParse(req.body)
   if (!parsed.success) {
     sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
@@ -1800,8 +1882,7 @@ app.post('/api/v1/instructor/time-off', requireRole('instructor'), (req: AuthedR
   }
 
   const instructorId = req.currentUser!.id
-  const conflictingBookings = Array.from(bookingsById.values()).filter((b) => {
-    if (b.instructor_id !== instructorId) return false
+  const conflictingBookings = listBookings({ instructorId }).filter((b) => {
     if (b.status !== 'confirmed' && b.status !== 'rescheduled') return false
     const bStart = new Date(b.start_at).getTime()
     const bEnd = new Date(b.end_at).getTime()
@@ -1819,17 +1900,8 @@ app.post('/api/v1/instructor/time-off', requireRole('instructor'), (req: AuthedR
     return
   }
 
-  // Remove only UNBOOKED overlapping slots; never silently delete existing bookings!
-  for (const [slotId, slot] of slotsById.entries()) {
-    if (slot.instructor_id !== instructorId || slot.is_booked) continue
-    const sStart = new Date(slot.start_at).getTime()
-    const sEnd = new Date(slot.end_at).getTime()
-    if (startMs < sEnd && endMs > sStart) {
-      slotsById.delete(slotId)
-    }
-  }
+  deleteUnbookedOverlappingSlots(instructorId, startMs, endMs)
 
-  // Trigger conflict notification workflow on any conflicting bookings without silently deleting them
   for (const b of conflictingBookings) {
     createNotification({
       user_id: b.student_id,
@@ -1848,40 +1920,44 @@ app.post('/api/v1/instructor/time-off', requireRole('instructor'), (req: AuthedR
     reason: parsed.data.reason,
     created_at: new Date().toISOString(),
   }
-  timeOffById.set(block.id, block)
+  insertTimeOff(block)
   res.status(201).json({ block, notified_conflicts: conflictingBookings.length })
 })
 
-app.delete('/api/v1/instructor/time-off/:blockId', requireRole('instructor'), (req: AuthedRequest, res) => {
-  const block = timeOffById.get(String(req.params.blockId))
-  if (!block || block.instructor_id !== req.currentUser!.id) {
-    sendError(res, 404, 'NOT_FOUND', 'Time-off block not found')
-    return
-  }
-  timeOffById.delete(block.id)
-  res.json({ ok: true, id: block.id })
-})
+app.delete(
+  '/api/v1/instructor/time-off/:blockId',
+  checkPermission('instructor:slots'),
+  (req: AuthedRequest, res) => {
+    const block = getTimeOffById(String(req.params.blockId))
+    if (!block || block.instructor_id !== req.currentUser!.id) {
+      sendError(res, 404, 'NOT_FOUND', 'Time-off block not found')
+      return
+    }
+    deleteTimeOff(block.id)
+    res.json({ ok: true, id: block.id })
+  },
+)
 
-// Instructor Bookings, Sessions, Attendance & Materials (FR-P-05, FR-P-06, FR-P-13, FR-P-14, FR-P-20, FR-P-21)
-app.get('/api/v1/instructor/bookings', requireRole('instructor'), (req: AuthedRequest, res) => {
-  const instructorId = req.currentUser!.id
-  const items = Array.from(bookingsById.values())
-    .filter((b) => b.instructor_id === instructorId)
-    .sort((a, b) => a.start_at.localeCompare(b.start_at))
-    .map(enrichBooking)
-  res.json(items)
-})
+// Instructor Bookings, Sessions, Attendance & Materials
+app.get(
+  '/api/v1/instructor/bookings',
+  checkPermission('instructor:bookings'),
+  (req: AuthedRequest, res) => {
+    const items = listBookings({ instructorId: req.currentUser!.id }).map(enrichBooking)
+    res.json(items)
+  },
+)
 
 app.patch(
   '/api/v1/instructor/bookings/:bookingId/attendance',
-  requireRole('instructor'),
+  checkPermission('instructor:bookings'),
   (req: AuthedRequest, res) => {
     const parsed = attendanceUpdateSchema.safeParse(req.body)
     if (!parsed.success) {
       sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
       return
     }
-    const booking = bookingsById.get(String(req.params.bookingId))
+    const booking = getBookingById(String(req.params.bookingId))
     if (!booking || booking.instructor_id !== req.currentUser!.id) {
       sendError(res, 404, 'NOT_FOUND', 'Booking not found')
       return
@@ -1894,6 +1970,7 @@ app.patch(
     if (parsed.data.attendance === 'absent' && booking.status === 'confirmed') {
       booking.status = 'no_show_student'
     }
+    updateBooking(booking)
     recordBookingHistory({
       booking_id: booking.id,
       action: 'attendance_recorded',
@@ -1905,7 +1982,7 @@ app.patch(
     createNotification({
       user_id: booking.student_id,
       title: 'ثبت وضعیت حضور و غیاب کلاس',
-      message: `وضعیت حضور شما در جلسه توسط مدرس ثبت شد.`,
+      message: 'وضعیت حضور شما در جلسه توسط مدرس ثبت شد.',
       type: 'booking',
       link: '/dashboard/classes',
     })
@@ -1915,9 +1992,9 @@ app.patch(
 
 app.post(
   '/api/v1/instructor/bookings/:bookingId/complete',
-  requireRole('instructor'),
+  checkPermission('instructor:bookings'),
   (req: AuthedRequest, res) => {
-    const booking = bookingsById.get(String(req.params.bookingId))
+    const booking = getBookingById(String(req.params.bookingId))
     if (!booking || booking.instructor_id !== req.currentUser!.id) {
       sendError(res, 404, 'NOT_FOUND', 'Booking not found')
       return
@@ -1937,25 +2014,30 @@ app.post(
 
     booking.status = 'completed'
     booking.session_status = 'completed'
-    booking.attendance = bodyAttendance ?? (booking.attendance === 'pending' ? 'present' : booking.attendance)
+    booking.attendance =
+      bodyAttendance ?? (booking.attendance === 'pending' ? 'present' : booking.attendance)
     if (!booking.recording_url) {
       booking.recording_url = `/media/recordings/${booking.id}.mp4`
     }
+    updateBooking(booking)
 
-    // FR-P-13: Auto-track distinguishable teaching history entry
-    const student = usersById.get(booking.student_id)
+    const student = getUserById(booking.student_id)
     const studentName = student?.full_name.trim() || student?.email.split('@')[0] || 'زبان‌آموز'
     const instructor = req.currentUser!
     const autoId = `auto-${booking.id}`
     if (!instructor.teaching_history.some((entry) => entry.id === autoId)) {
-      instructor.teaching_history.unshift({
-        id: autoId,
-        title: `برگزاری جلسه آموزشی (${studentName})`,
-        institution: platformSettings.institute_name,
-        period: booking.start_at.slice(0, 10),
-        description: booking.note || 'جلسه آنلاین تکمیل‌شده و ثبت‌شده در سامانه',
-        auto_generated: true,
-      })
+      const nextHistory = [
+        {
+          id: autoId,
+          title: `برگزاری جلسه آموزشی (${studentName})`,
+          institution: getPlatformSettings().institute_name,
+          period: booking.start_at.slice(0, 10),
+          description: booking.note || 'جلسه آنلاین تکمیل‌شده و ثبت‌شده در سامانه',
+          auto_generated: true,
+        },
+        ...instructor.teaching_history,
+      ]
+      updateUser(instructor.id, { teaching_history: nextHistory })
     }
 
     createNotification({
@@ -1972,9 +2054,9 @@ app.post(
 
 app.patch(
   '/api/v1/instructor/bookings/:bookingId/cancel',
-  requireRole('instructor'),
+  checkPermission('instructor:bookings'),
   (req: AuthedRequest, res) => {
-    const booking = bookingsById.get(String(req.params.bookingId))
+    const booking = getBookingById(String(req.params.bookingId))
     if (!booking || booking.instructor_id !== req.currentUser!.id) {
       sendError(res, 404, 'NOT_FOUND', 'Booking not found')
       return
@@ -1985,12 +2067,8 @@ app.patch(
     }
     booking.status = 'cancelled_by_instructor'
     booking.session_status = 'cancelled'
-
-    const slot = slotsById.get(booking.slot_id)
-    if (slot) {
-      slot.is_booked = false
-      slot.booked_by_booking_id = null
-    }
+    updateBooking(booking)
+    updateSlotBooking(booking.slot_id, false, null)
 
     createNotification({
       user_id: booking.student_id,
@@ -2006,14 +2084,14 @@ app.patch(
 
 app.post(
   '/api/v1/instructor/bookings/:bookingId/materials',
-  requireRole('instructor'),
+  checkPermission('instructor:bookings'),
   (req: AuthedRequest, res) => {
     const parsed = materialCreateSchema.safeParse(req.body)
     if (!parsed.success) {
       sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
       return
     }
-    const booking = bookingsById.get(String(req.params.bookingId))
+    const booking = getBookingById(String(req.params.bookingId))
     if (!booking || booking.instructor_id !== req.currentUser!.id) {
       sendError(res, 404, 'NOT_FOUND', 'Booking not found')
       return
@@ -2027,6 +2105,7 @@ app.post(
     if (parsed.data.recording_url !== undefined && parsed.data.recording_url) {
       booking.recording_url = parsed.data.recording_url
     }
+    updateBooking(booking)
 
     createNotification({
       user_id: booking.student_id,
@@ -2040,11 +2119,11 @@ app.post(
   },
 )
 
-// Instructor Students Roster, Private Notes & Messaging (FR-P-11, FR-P-15)
-app.get('/api/v1/instructor/students', requireRole('instructor'), (req: AuthedRequest, res) => {
+// Instructor Students Roster, Private Notes & Messaging
+app.get('/api/v1/instructor/students', checkPermission('instructor:students'), (req: AuthedRequest, res) => {
   const instructorId = req.currentUser!.id
-  const myBookings = Array.from(bookingsById.values()).filter((b) => b.instructor_id === instructorId)
-  const myHomework = Array.from(homeworkById.values()).filter((h) => h.instructor_id === instructorId)
+  const myBookings = listBookings({ instructorId })
+  const myHomework = listHomework({ instructorId })
 
   const studentIds = new Set<string>()
   for (const b of myBookings) studentIds.add(b.student_id)
@@ -2052,7 +2131,7 @@ app.get('/api/v1/instructor/students', requireRole('instructor'), (req: AuthedRe
 
   const roster = Array.from(studentIds)
     .map((studentId) => {
-      const student = usersById.get(studentId)
+      const student = getUserById(studentId)
       if (!student) return null
       const bookings = myBookings.filter((b) => b.student_id === studentId)
       const completedCount = bookings.filter((b) => b.status === 'completed').length
@@ -2061,19 +2140,15 @@ app.get('/api/v1/instructor/students', requireRole('instructor'), (req: AuthedRe
       ).length
       const studentHw = myHomework.filter((h) => h.student_id === studentId).map(enrichHomework)
       const graded = studentHw.filter((h) => h.grade !== null).map((h) => h.grade as number)
-      const studentEvals = Array.from(evaluationsById.values()).filter(
-        (e) => e.instructor_id === instructorId && e.student_id === studentId,
-      )
+      const studentEvals = listEvaluations({ instructorId, studentId })
       const evalScores = studentEvals.map((e) => e.score)
       const allScores = [...graded, ...evalScores]
       const averageScore =
         allScores.length > 0
           ? Number((allScores.reduce((acc, v) => acc + v, 0) / allScores.length).toFixed(1))
           : null
-      const weakAreas = Array.from(weakAreasById.values()).filter(
-        (w) => w.instructor_id === instructorId && w.student_id === studentId,
-      )
-      const latestEval = studentEvals.sort((a, b) => b.created_at.localeCompare(a.created_at))[0]
+      const weakAreas = listWeakAreas({ instructorId, studentId })
+      const latestEval = studentEvals[0]
 
       return {
         id: student.id,
@@ -2088,8 +2163,8 @@ app.get('/api/v1/instructor/students', requireRole('instructor'), (req: AuthedRe
         homework_count: studentHw.length,
         average_score: averageScore,
         active_weak_areas: weakAreas.filter((w) => !w.completed).length,
-        private_note: instructorStudentNotes.get(`${instructorId}:${studentId}`) ?? '',
-        evaluations: studentEvals.sort((a, b) => b.created_at.localeCompare(a.created_at)),
+        private_note: getInstructorStudentNote(instructorId, studentId),
+        evaluations: studentEvals,
         weak_areas: weakAreas,
       }
     })
@@ -2101,7 +2176,7 @@ app.get('/api/v1/instructor/students', requireRole('instructor'), (req: AuthedRe
 
 app.put(
   '/api/v1/instructor/students/:studentId/note',
-  requireRole('instructor'),
+  checkPermission('instructor:students'),
   (req: AuthedRequest, res) => {
     const parsed = studentNoteSchema.safeParse(req.body)
     if (!parsed.success) {
@@ -2113,30 +2188,27 @@ app.put(
       sendError(res, 403, 'FORBIDDEN', 'Student is not assigned to this instructor')
       return
     }
-    instructorStudentNotes.set(`${req.currentUser!.id}:${studentId}`, parsed.data.note)
+    setInstructorStudentNote(req.currentUser!.id, studentId, parsed.data.note)
     res.json({ student_id: studentId, private_note: parsed.data.note })
   },
 )
 
 app.get(
   '/api/v1/instructor/students/:studentId/messages',
-  requireRole('instructor'),
+  checkPermission('instructor:students'),
   (req: AuthedRequest, res) => {
     const studentId = String(req.params.studentId)
     if (!isStudentAssignedToInstructor(req.currentUser!.id, studentId)) {
       sendError(res, 403, 'FORBIDDEN', 'Messaging is allowed only for assigned students')
       return
     }
-    const thread = Array.from(messagesById.values())
-      .filter((m) => m.instructor_id === req.currentUser!.id && m.student_id === studentId)
-      .sort((a, b) => a.created_at.localeCompare(b.created_at))
-    res.json(thread)
+    res.json(listMessages(req.currentUser!.id, studentId))
   },
 )
 
 app.post(
   '/api/v1/instructor/students/:studentId/messages',
-  requireRole('instructor'),
+  checkPermission('instructor:students'),
   (req: AuthedRequest, res) => {
     const parsed = messageCreateSchema.safeParse(req.body)
     if (!parsed.success) {
@@ -2157,7 +2229,7 @@ app.post(
       body: parsed.data.body,
       created_at: new Date().toISOString(),
     }
-    messagesById.set(message.id, message)
+    insertMessage(message)
     createNotification({
       user_id: studentId,
       title: 'پیام جدید از مدرس',
@@ -2169,24 +2241,20 @@ app.post(
   },
 )
 
-// Instructor Homework, Grading & Templates (FR-P-07, FR-P-08, FR-P-17, FR-P-22)
-app.get('/api/v1/instructor/homework', requireRole('instructor'), (req: AuthedRequest, res) => {
-  const instructorId = req.currentUser!.id
-  const items = Array.from(homeworkById.values())
-    .filter((h) => h.instructor_id === instructorId)
-    .sort((a, b) => b.created_at.localeCompare(a.created_at))
-    .map(enrichHomework)
+// Instructor Homework, Grading & Templates
+app.get('/api/v1/instructor/homework', checkPermission('instructor:homework'), (req: AuthedRequest, res) => {
+  const items = listHomework({ instructorId: req.currentUser!.id }).map(enrichHomework)
   res.json(items)
 })
 
-app.post('/api/v1/instructor/homework', requireRole('instructor'), (req: AuthedRequest, res) => {
+app.post('/api/v1/instructor/homework', checkPermission('instructor:homework'), (req: AuthedRequest, res) => {
   const parsed = homeworkCreateSchema.safeParse(req.body)
   if (!parsed.success) {
     sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
     return
   }
-  const student = usersById.get(parsed.data.student_id)
-  if (!student || student.role !== 'student') {
+  const student = getUserById(parsed.data.student_id)
+  if (!student || !student.roles.includes('student')) {
     sendError(res, 404, 'STUDENT_NOT_FOUND', 'Student not found')
     return
   }
@@ -2215,7 +2283,7 @@ app.post('/api/v1/instructor/homework', requireRole('instructor'), (req: AuthedR
     feedback: '',
     created_at: new Date().toISOString(),
   }
-  homeworkById.set(hw.id, hw)
+  insertHomework(hw)
 
   if (hw.status === 'published') {
     createNotification({
@@ -2232,9 +2300,9 @@ app.post('/api/v1/instructor/homework', requireRole('instructor'), (req: AuthedR
 
 app.patch(
   '/api/v1/instructor/homework/:homeworkId/publish',
-  requireRole('instructor'),
+  checkPermission('instructor:homework'),
   (req: AuthedRequest, res) => {
-    const hw = homeworkById.get(String(req.params.homeworkId))
+    const hw = getHomeworkById(String(req.params.homeworkId))
     if (!hw || hw.instructor_id !== req.currentUser!.id) {
       sendError(res, 404, 'NOT_FOUND', 'Homework not found')
       return
@@ -2244,6 +2312,7 @@ app.patch(
       return
     }
     hw.status = 'published'
+    updateHomework(hw)
     createNotification({
       user_id: hw.student_id,
       title: 'تکلیف جدید منتشر شد',
@@ -2257,14 +2326,14 @@ app.patch(
 
 app.post(
   '/api/v1/instructor/homework/:homeworkId/grade',
-  requireRole('instructor'),
+  checkPermission('instructor:homework'),
   (req: AuthedRequest, res) => {
     const parsed = homeworkGradeSchema.safeParse(req.body)
     if (!parsed.success) {
       sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
       return
     }
-    const hw = homeworkById.get(String(req.params.homeworkId))
+    const hw = getHomeworkById(String(req.params.homeworkId))
     if (!hw || hw.instructor_id !== req.currentUser!.id) {
       sendError(res, 404, 'NOT_FOUND', 'Homework not found')
       return
@@ -2277,6 +2346,7 @@ app.post(
     hw.grade = parsed.data.grade
     hw.feedback = parsed.data.feedback
     hw.status = parsed.data.action === 'return_for_revision' ? 'returned_for_revision' : 'graded'
+    updateHomework(hw)
 
     createNotification({
       user_id: hw.student_id,
@@ -2298,18 +2368,15 @@ app.post(
 
 app.get(
   '/api/v1/instructor/homework-templates',
-  requireRole('instructor'),
+  checkPermission('instructor:homework'),
   (req: AuthedRequest, res) => {
-    const items = Array.from(homeworkTemplatesById.values())
-      .filter((t) => t.instructor_id === req.currentUser!.id)
-      .sort((a, b) => b.created_at.localeCompare(a.created_at))
-    res.json(items)
+    res.json(listHomeworkTemplates(req.currentUser!.id))
   },
 )
 
 app.post(
   '/api/v1/instructor/homework-templates',
-  requireRole('instructor'),
+  checkPermission('instructor:homework'),
   (req: AuthedRequest, res) => {
     const parsed = homeworkTemplateCreateSchema.safeParse(req.body)
     if (!parsed.success) {
@@ -2326,165 +2393,173 @@ app.post(
       rubric_notes: parsed.data.rubric_notes,
       created_at: new Date().toISOString(),
     }
-    homeworkTemplatesById.set(tpl.id, tpl)
+    insertHomeworkTemplate(tpl)
     res.status(201).json(tpl)
   },
 )
 
 app.delete(
   '/api/v1/instructor/homework-templates/:templateId',
-  requireRole('instructor'),
+  checkPermission('instructor:homework'),
   (req: AuthedRequest, res) => {
-    const tpl = homeworkTemplatesById.get(String(req.params.templateId))
+    const tpl = getHomeworkTemplateById(String(req.params.templateId))
     if (!tpl || tpl.instructor_id !== req.currentUser!.id) {
       sendError(res, 404, 'NOT_FOUND', 'Template not found')
       return
     }
-    homeworkTemplatesById.delete(tpl.id)
+    deleteHomeworkTemplate(tpl.id)
     res.json({ ok: true, id: tpl.id })
   },
 )
 
-// Instructor Evaluations, Weak Areas, Reviews & Export (FR-P-09, FR-P-10, FR-P-12, FR-P-18, FR-P-19)
-app.get('/api/v1/instructor/evaluations', requireRole('instructor'), (req: AuthedRequest, res) => {
-  const instructorId = req.currentUser!.id
-  const items = Array.from(evaluationsById.values())
-    .filter((e) => e.instructor_id === instructorId)
-    .sort((a, b) => b.created_at.localeCompare(a.created_at))
-    .map((e) => {
-      const student = usersById.get(e.student_id)
+// Instructor Evaluations, Weak Areas, Reviews & Export
+app.get(
+  '/api/v1/instructor/evaluations',
+  checkPermission('instructor:evaluations'),
+  (req: AuthedRequest, res) => {
+    const items = listEvaluations({ instructorId: req.currentUser!.id }).map((e) => {
+      const student = getUserById(e.student_id)
       return {
         ...e,
         student_name: student?.full_name.trim() || student?.email.split('@')[0] || 'زبان‌آموز',
       }
     })
-  res.json(items)
-})
+    res.json(items)
+  },
+)
 
-app.post('/api/v1/instructor/evaluations', requireRole('instructor'), (req: AuthedRequest, res) => {
-  const parsed = evaluationCreateSchema.safeParse(req.body)
-  if (!parsed.success) {
-    sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
-    return
-  }
-  const instructorId = req.currentUser!.id
-  if (!isStudentAssignedToInstructor(instructorId, parsed.data.student_id)) {
-    sendError(res, 403, 'FORBIDDEN', 'Student is not assigned to this instructor')
-    return
-  }
-  const evalItem: EvaluationRecord = {
-    id: crypto.randomUUID(),
-    student_id: parsed.data.student_id,
-    instructor_id: instructorId,
-    booking_id: parsed.data.booking_id,
-    title: parsed.data.title,
-    completed_topics: parsed.data.completed_topics,
-    score: parsed.data.score,
-    cefr_level: parsed.data.cefr_level,
-    skills: parsed.data.skills,
-    summary: parsed.data.summary,
-    created_at: new Date().toISOString(),
-  }
-  evaluationsById.set(evalItem.id, evalItem)
+app.post(
+  '/api/v1/instructor/evaluations',
+  checkPermission('instructor:evaluations'),
+  (req: AuthedRequest, res) => {
+    const parsed = evaluationCreateSchema.safeParse(req.body)
+    if (!parsed.success) {
+      sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+      return
+    }
+    const instructorId = req.currentUser!.id
+    if (!isStudentAssignedToInstructor(instructorId, parsed.data.student_id)) {
+      sendError(res, 403, 'FORBIDDEN', 'Student is not assigned to this instructor')
+      return
+    }
+    const evalItem: EvaluationRecord = {
+      id: crypto.randomUUID(),
+      student_id: parsed.data.student_id,
+      instructor_id: instructorId,
+      booking_id: parsed.data.booking_id,
+      title: parsed.data.title,
+      completed_topics: parsed.data.completed_topics,
+      score: parsed.data.score,
+      cefr_level: parsed.data.cefr_level,
+      skills: parsed.data.skills,
+      summary: parsed.data.summary,
+      created_at: new Date().toISOString(),
+    }
+    insertEvaluation(evalItem)
 
-  createNotification({
-    user_id: evalItem.student_id,
-    title: 'ارزیابی دوره‌ای جدید ثبت شد',
-    message: `ارزیابی «${evalItem.title}» با سطح ${evalItem.cefr_level} و امتیاز ${evalItem.score} ثبت شد.`,
-    type: 'grade',
-    link: '/dashboard/progress',
-  })
+    createNotification({
+      user_id: evalItem.student_id,
+      title: 'ارزیابی دوره‌ای جدید ثبت شد',
+      message: `ارزیابی «${evalItem.title}» با سطح ${evalItem.cefr_level} و امتیاز ${evalItem.score} ثبت شد.`,
+      type: 'grade',
+      link: '/dashboard/progress',
+    })
 
-  const student = usersById.get(evalItem.student_id)
-  res.status(201).json({
-    ...evalItem,
-    student_name: student?.full_name.trim() || student?.email.split('@')[0] || 'زبان‌آموز',
-  })
-})
+    const student = getUserById(evalItem.student_id)
+    res.status(201).json({
+      ...evalItem,
+      student_name: student?.full_name.trim() || student?.email.split('@')[0] || 'زبان‌آموز',
+    })
+  },
+)
 
-app.get('/api/v1/instructor/weak-areas', requireRole('instructor'), (req: AuthedRequest, res) => {
-  const instructorId = req.currentUser!.id
-  const items = Array.from(weakAreasById.values())
-    .filter((w) => w.instructor_id === instructorId)
-    .sort((a, b) => b.created_at.localeCompare(a.created_at))
-    .map((w) => {
-      const student = usersById.get(w.student_id)
+app.get(
+  '/api/v1/instructor/weak-areas',
+  checkPermission('instructor:evaluations'),
+  (req: AuthedRequest, res) => {
+    const items = listWeakAreas({ instructorId: req.currentUser!.id }).map((w) => {
+      const student = getUserById(w.student_id)
       return {
         ...w,
         student_name: student?.full_name.trim() || student?.email.split('@')[0] || 'زبان‌آموز',
       }
     })
-  res.json(items)
-})
+    res.json(items)
+  },
+)
 
-app.post('/api/v1/instructor/weak-areas', requireRole('instructor'), (req: AuthedRequest, res) => {
-  const parsed = weakAreaCreateSchema.safeParse(req.body)
-  if (!parsed.success) {
-    sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
-    return
-  }
-  const instructorId = req.currentUser!.id
-  if (!isStudentAssignedToInstructor(instructorId, parsed.data.student_id)) {
-    sendError(res, 403, 'FORBIDDEN', 'Student is not assigned to this instructor')
-    return
-  }
-  const item: WeakAreaRecord = {
-    id: crypto.randomUUID(),
-    student_id: parsed.data.student_id,
-    instructor_id: instructorId,
-    title: parsed.data.title,
-    skill: parsed.data.skill,
-    severity: parsed.data.severity,
-    instructor_note: parsed.data.instructor_note,
-    recommended_practice: parsed.data.recommended_practice,
-    completed: false,
-    created_at: new Date().toISOString(),
-  }
-  weakAreasById.set(item.id, item)
+app.post(
+  '/api/v1/instructor/weak-areas',
+  checkPermission('instructor:evaluations'),
+  (req: AuthedRequest, res) => {
+    const parsed = weakAreaCreateSchema.safeParse(req.body)
+    if (!parsed.success) {
+      sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+      return
+    }
+    const instructorId = req.currentUser!.id
+    if (!isStudentAssignedToInstructor(instructorId, parsed.data.student_id)) {
+      sendError(res, 403, 'FORBIDDEN', 'Student is not assigned to this instructor')
+      return
+    }
+    const item: WeakAreaRecord = {
+      id: crypto.randomUUID(),
+      student_id: parsed.data.student_id,
+      instructor_id: instructorId,
+      title: parsed.data.title,
+      skill: parsed.data.skill,
+      severity: parsed.data.severity,
+      instructor_note: parsed.data.instructor_note,
+      recommended_practice: parsed.data.recommended_practice,
+      completed: false,
+      created_at: new Date().toISOString(),
+    }
+    insertWeakArea(item)
 
-  createNotification({
-    user_id: item.student_id,
-    title: 'نقطه ضعف و تمرین جدید ثبت شد',
-    message: `مدرس برای مهارت ${item.skill} تمرین پیشنهادی «${item.title}» را ثبت کرد.`,
-    type: 'grade',
-    link: '/dashboard/progress',
-  })
-
-  const student = usersById.get(item.student_id)
-  res.status(201).json({
-    ...item,
-    student_name: student?.full_name.trim() || student?.email.split('@')[0] || 'زبان‌آموز',
-  })
-})
-
-app.delete('/api/v1/instructor/weak-areas/:areaId', requireRole('instructor'), (req: AuthedRequest, res) => {
-  const area = weakAreasById.get(String(req.params.areaId))
-  if (!area || area.instructor_id !== req.currentUser!.id) {
-    sendError(res, 404, 'NOT_FOUND', 'Weak area not found')
-    return
-  }
-  weakAreasById.delete(area.id)
-  res.json({ ok: true, id: area.id })
-})
-
-app.get('/api/v1/instructor/reviews', requireRole('instructor'), (req: AuthedRequest, res) => {
-  const instructor = req.currentUser!
-  const reviews = Array.from(reviewsById.values())
-    .filter((r) => r.instructor_id === instructor.id)
-    .sort((a, b) => b.created_at.localeCompare(a.created_at))
-    .map((r) => {
-      const mod = Array.from(reviewModerationById.values()).find((m) => m.review_id === r.id) ?? null
-      return {
-        ...r,
-        moderation_request: mod,
-      }
+    createNotification({
+      user_id: item.student_id,
+      title: 'نقطه ضعف و تمرین جدید ثبت شد',
+      message: `مدرس برای مهارت ${item.skill} تمرین پیشنهادی «${item.title}» را ثبت کرد.`,
+      type: 'grade',
+      link: '/dashboard/progress',
     })
+
+    const student = getUserById(item.student_id)
+    res.status(201).json({
+      ...item,
+      student_name: student?.full_name.trim() || student?.email.split('@')[0] || 'زبان‌آموز',
+    })
+  },
+)
+
+app.delete(
+  '/api/v1/instructor/weak-areas/:areaId',
+  checkPermission('instructor:evaluations'),
+  (req: AuthedRequest, res) => {
+    const area = getWeakAreaById(String(req.params.areaId))
+    if (!area || area.instructor_id !== req.currentUser!.id) {
+      sendError(res, 404, 'NOT_FOUND', 'Weak area not found')
+      return
+    }
+    deleteWeakArea(area.id)
+    res.json({ ok: true, id: area.id })
+  },
+)
+
+app.get('/api/v1/instructor/reviews', checkPermission('instructor:reviews'), (req: AuthedRequest, res) => {
+  const instructor = req.currentUser!
+  const allMods = listModerationRequests()
+  const reviews = listReviews({ instructorId: instructor.id }).map((r) => ({
+    ...r,
+    moderation_request: allMods.find((m) => m.review_id === r.id) ?? null,
+  }))
   const stats = getInstructorRatingStats(instructor.id)
-  const completedCount = Array.from(bookingsById.values()).filter(
-    (b) => b.instructor_id === instructor.id && b.status === 'completed',
+  const completedCount = listBookings({ instructorId: instructor.id }).filter(
+    (b) => b.status === 'completed',
   ).length
-  const gross = completedCount * (instructor.hourly_rate || platformSettings.default_hourly_rate)
-  const commission = Math.round(gross * (platformSettings.commission_rate / 100))
+  const settings = getPlatformSettings()
+  const gross = completedCount * (instructor.hourly_rate || settings.default_hourly_rate)
+  const commission = Math.round(gross * (settings.commission_rate / 100))
 
   res.json({
     average_rating: stats.average_rating,
@@ -2492,26 +2567,26 @@ app.get('/api/v1/instructor/reviews', requireRole('instructor'), (req: AuthedReq
     reviews,
     earnings: {
       completed_sessions: completedCount,
-      hourly_rate: instructor.hourly_rate || platformSettings.default_hourly_rate,
+      hourly_rate: instructor.hourly_rate || settings.default_hourly_rate,
       gross_amount: gross,
-      commission_rate: platformSettings.commission_rate,
+      commission_rate: settings.commission_rate,
       commission_amount: commission,
       net_amount: gross - commission,
-      currency: platformSettings.currency,
+      currency: settings.currency,
     },
   })
 })
 
 app.post(
   '/api/v1/instructor/reviews/:reviewId/moderation-request',
-  requireRole('instructor'),
+  checkPermission('instructor:reviews'),
   (req: AuthedRequest, res) => {
     const parsed = reviewModerationSchema.safeParse(req.body)
     if (!parsed.success) {
       sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
       return
     }
-    const review = reviewsById.get(String(req.params.reviewId))
+    const review = getReviewById(String(req.params.reviewId))
     if (!review || review.instructor_id !== req.currentUser!.id) {
       sendError(res, 404, 'NOT_FOUND', 'Review not found')
       return
@@ -2524,79 +2599,80 @@ app.post(
       status: 'pending',
       created_at: new Date().toISOString(),
     }
-    reviewModerationById.set(mod.id, mod)
+    insertModerationRequest(mod)
     res.status(201).json(mod)
   },
 )
 
-app.get('/api/v1/instructor/export/records', requireRole('instructor'), (req: AuthedRequest, res) => {
-  const instructorId = req.currentUser!.id
+app.get(
+  '/api/v1/instructor/export/records',
+  checkPermission('instructor:export'),
+  (req: AuthedRequest, res) => {
+    const instructorId = req.currentUser!.id
+    const rows: string[] = [
+      ['Type', 'Student', 'Title', 'Score', 'LevelOrMax', 'Date', 'Notes'].map(csvCell).join(','),
+    ]
 
-  const rows: string[] = [
-    ['Type', 'Student', 'Title', 'Score', 'LevelOrMax', 'Date', 'Notes'].map(csvCell).join(','),
-  ]
+    for (const ev of listEvaluations({ instructorId })) {
+      const student = getUserById(ev.student_id)
+      rows.push(
+        [
+          'Evaluation',
+          student?.full_name || student?.email || '',
+          ev.title,
+          ev.score,
+          ev.cefr_level,
+          ev.created_at.slice(0, 10),
+          ev.summary,
+        ]
+          .map(csvCell)
+          .join(','),
+      )
+    }
 
-  for (const ev of evaluationsById.values()) {
-    if (ev.instructor_id !== instructorId) continue
-    const student = usersById.get(ev.student_id)
-    rows.push(
-      [
-        'Evaluation',
-        student?.full_name || student?.email || '',
-        ev.title,
-        ev.score,
-        ev.cefr_level,
-        ev.created_at.slice(0, 10),
-        ev.summary,
-      ]
-        .map(csvCell)
-        .join(','),
-    )
-  }
+    for (const hw of listHomework({ instructorId })) {
+      if (hw.grade === null) continue
+      const student = getUserById(hw.student_id)
+      rows.push(
+        [
+          'Homework',
+          student?.full_name || student?.email || '',
+          hw.title,
+          hw.grade,
+          hw.max_grade,
+          hw.submitted_at?.slice(0, 10) || hw.created_at.slice(0, 10),
+          hw.feedback,
+        ]
+          .map(csvCell)
+          .join(','),
+      )
+    }
 
-  for (const hw of homeworkById.values()) {
-    if (hw.instructor_id !== instructorId || hw.grade === null) continue
-    const student = usersById.get(hw.student_id)
-    rows.push(
-      [
-        'Homework',
-        student?.full_name || student?.email || '',
-        hw.title,
-        hw.grade,
-        hw.max_grade,
-        hw.submitted_at?.slice(0, 10) || hw.created_at.slice(0, 10),
-        hw.feedback,
-      ]
-        .map(csvCell)
-        .join(','),
-    )
-  }
+    const csvBody = '\uFEFF' + rows.join('\n')
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8')
+    res.setHeader('Content-Disposition', 'attachment; filename="instructor-academic-records.csv"')
+    res.send(csvBody)
+  },
+)
 
-  const csvBody = '\uFEFF' + rows.join('\n')
-  res.setHeader('Content-Type', 'text/csv; charset=utf-8')
-  res.setHeader('Content-Disposition', 'attachment; filename="instructor-academic-records.csv"')
-  res.send(csvBody)
-})
+// ==================== Admin & RBAC Routes ====================
 
-// Admin routes
-const MANAGED_ROLES = new Set<UserRole>(['student', 'instructor'])
-
-app.get('/api/v1/admin/users', requireRole('admin'), (req, res) => {
+app.get('/api/v1/admin/users', checkPermission('admin:users:view'), (req, res) => {
   const includeAdmins = req.query.include_admins === 'true'
-  const users = Array.from(usersById.values())
-    .filter((u) => includeAdmins || MANAGED_ROLES.has(u.role))
-    .sort((a, b) => b.created_at.localeCompare(a.created_at))
+  const users = listUsers().filter(
+    (u) => includeAdmins || (u.role !== 'admin' && !u.roles.includes('admin')),
+  )
   res.json(users.map(toUserResponse))
 })
 
-app.post('/api/v1/admin/admins', requireRole('admin'), (req: AuthedRequest, res) => {
+app.post('/api/v1/admin/admins', checkPermission('admin:users:manage'), (req: AuthedRequest, res) => {
   const parsed = createAdminSchema.safeParse(req.body)
   if (!parsed.success) {
     sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
     return
   }
   const normalizedEmail = parsed.data.email.toLowerCase()
-  if (usersByEmail.has(normalizedEmail)) {
+  if (getUserByEmail(normalizedEmail)) {
     sendError(res, 409, 'EMAIL_EXISTS', 'A user with this email already exists')
     return
   }
@@ -2604,6 +2680,7 @@ app.post('/api/v1/admin/admins', requireRole('admin'), (req: AuthedRequest, res)
     email: normalizedEmail,
     password: parsed.data.password,
     role: 'admin',
+    roles: ['admin'],
     full_name: parsed.data.full_name,
     phone_number: parsed.data.phone_number,
     is_approved: true,
@@ -2620,483 +2697,664 @@ app.post('/api/v1/admin/admins', requireRole('admin'), (req: AuthedRequest, res)
   res.status(201).json(toUserResponse(adminUser))
 })
 
-app.patch('/api/v1/admin/users/:userId', requireRole('admin'), (req: AuthedRequest, res) => {
-  const parsed = adminUserUpdateSchema.safeParse(req.body)
-  if (!parsed.success) {
-    sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
-    return
-  }
-  const user = usersById.get(String(req.params.userId))
-  if (!user) {
-    sendError(res, 404, 'USER_NOT_FOUND', 'User not found')
-    return
-  }
-  const before = {
-    full_name: user.full_name,
-    phone_number: user.phone_number,
-    timezone: user.timezone,
-    current_level: user.current_level,
-    hourly_rate: user.hourly_rate,
-    education_level: user.education_level,
-  }
-  const d = parsed.data
-  if (d.full_name !== undefined) user.full_name = d.full_name
-  if (d.phone_number !== undefined) user.phone_number = d.phone_number
-  if (d.timezone !== undefined) user.timezone = d.timezone
-  if (user.role === 'student' && d.current_level !== undefined) {
-    user.current_level = d.current_level
-  }
-  if (user.role === 'instructor') {
-    if (d.hourly_rate !== undefined) user.hourly_rate = d.hourly_rate
-    if (d.education_level !== undefined) user.education_level = d.education_level
-  }
-  recordAuditEvent({
-    actor: req.currentUser!,
-    action: 'user.update',
-    entity_type: 'user',
-    entity_id: user.id,
-    before,
-    after: {
+app.patch(
+  '/api/v1/admin/users/:userId',
+  checkPermission('admin:users:manage'),
+  (req: AuthedRequest, res) => {
+    const parsed = adminUserUpdateSchema.safeParse(req.body)
+    if (!parsed.success) {
+      sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+      return
+    }
+    const user = getUserById(String(req.params.userId))
+    if (!user) {
+      sendError(res, 404, 'USER_NOT_FOUND', 'User not found')
+      return
+    }
+    const before = {
       full_name: user.full_name,
       phone_number: user.phone_number,
       timezone: user.timezone,
       current_level: user.current_level,
       hourly_rate: user.hourly_rate,
       education_level: user.education_level,
-    },
-  })
-  res.json(toUserResponse(user))
+    }
+    const d = parsed.data
+    const patch: Parameters<typeof updateUser>[1] = {}
+    if (d.full_name !== undefined) patch.full_name = d.full_name
+    if (d.phone_number !== undefined) patch.phone_number = d.phone_number
+    if (d.timezone !== undefined) patch.timezone = d.timezone
+    if (user.roles.includes('student') && d.current_level !== undefined) {
+      patch.current_level = d.current_level
+    }
+    if (user.roles.includes('instructor')) {
+      if (d.hourly_rate !== undefined) patch.hourly_rate = d.hourly_rate
+      if (d.education_level !== undefined) patch.education_level = d.education_level
+    }
+    const updated = updateUser(user.id, patch) ?? user
+
+    recordAuditEvent({
+      actor: req.currentUser!,
+      action: 'user.update',
+      entity_type: 'user',
+      entity_id: updated.id,
+      before,
+      after: {
+        full_name: updated.full_name,
+        phone_number: updated.phone_number,
+        timezone: updated.timezone,
+        current_level: updated.current_level,
+        hourly_rate: updated.hourly_rate,
+        education_level: updated.education_level,
+      },
+    })
+    res.json(toUserResponse(updated))
+  },
+)
+
+app.patch(
+  '/api/v1/admin/users/:userId/suspend',
+  checkPermission('admin:users:manage'),
+  (req: AuthedRequest, res) => {
+    const user = getUserById(String(req.params.userId))
+    if (!user) {
+      sendError(res, 404, 'USER_NOT_FOUND', 'User not found')
+      return
+    }
+    if (user.id === req.currentUser!.id) {
+      sendError(res, 400, 'CANNOT_SUSPEND_SELF', 'Admins cannot suspend their own account')
+      return
+    }
+    if (user.is_active && user.roles.includes('admin') && countActiveAdminsExcluding(user.id) === 0) {
+      sendError(res, 409, 'CANNOT_SUSPEND_LAST_ADMIN', 'Cannot suspend the last active admin account')
+      return
+    }
+    const previousActive = user.is_active
+    const updated = updateUser(user.id, { is_active: !previousActive }) ?? user
+    recordAuditEvent({
+      actor: req.currentUser!,
+      action: updated.is_active ? 'user.activate' : 'user.suspend',
+      entity_type: 'user',
+      entity_id: updated.id,
+      before: { is_active: previousActive },
+      after: { is_active: updated.is_active },
+    })
+    createNotification({
+      user_id: updated.id,
+      title: updated.is_active ? 'فعال‌سازی مجدد حساب' : 'تعلیق موقت حساب کاربری',
+      message: updated.is_active
+        ? 'دسترسی حساب کاربری شما توسط مدیر مؤسسه مجدداً فعال شد.'
+        : 'حساب کاربری شما موقتاً توسط مدیر مؤسسه معلق شده است.',
+      type: 'system',
+      link: '/dashboard/profile',
+    })
+    res.json(toUserResponse(updated))
+  },
+)
+
+// Role & Permission Management (True RBAC)
+app.get('/api/v1/admin/roles', checkPermission('admin:roles:manage'), (_req, res) => {
+  res.json(listRoles())
 })
 
-app.patch('/api/v1/admin/users/:userId/suspend', requireRole('admin'), (req: AuthedRequest, res) => {
-  const user = usersById.get(String(req.params.userId))
-  if (!user) {
-    sendError(res, 404, 'USER_NOT_FOUND', 'User not found')
+app.get('/api/v1/admin/permissions', checkPermission('admin:roles:manage'), (_req, res) => {
+  res.json(listPermissions())
+})
+
+app.post('/api/v1/admin/roles', checkPermission('admin:roles:manage'), (req: AuthedRequest, res) => {
+  const parsed = roleCreateSchema.safeParse(req.body)
+  if (!parsed.success) {
+    sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
     return
   }
-  if (user.id === req.currentUser!.id) {
-    sendError(res, 400, 'CANNOT_SUSPEND_SELF', 'Admins cannot suspend their own account')
+  const code = parsed.data.code.toLowerCase()
+  if (getRoleByCode(code)) {
+    sendError(res, 409, 'ROLE_EXISTS', 'A role with this code already exists')
     return
   }
-  const previousActive = user.is_active
-  user.is_active = !user.is_active
+  const validPerms = new Set(listPermissions().map((p) => p.code))
+  const invalidPerms = parsed.data.permissions.filter((p) => !validPerms.has(p))
+  if (invalidPerms.length > 0) {
+    sendError(res, 422, 'INVALID_PERMISSIONS', 'Unknown permissions provided', { invalidPerms })
+    return
+  }
+  const role = createRole({
+    code,
+    name_fa: parsed.data.name_fa,
+    name_en: parsed.data.name_en,
+    description: parsed.data.description,
+    permission_codes: parsed.data.permissions,
+  })
   recordAuditEvent({
     actor: req.currentUser!,
-    action: user.is_active ? 'user.activate' : 'user.suspend',
-    entity_type: 'user',
-    entity_id: user.id,
-    before: { is_active: previousActive },
-    after: { is_active: user.is_active },
+    action: 'rbac.role_create',
+    entity_type: 'role',
+    entity_id: role.id,
+    before: null,
+    after: { code: role.code, permissions: role.permissions },
   })
-  createNotification({
-    user_id: user.id,
-    title: user.is_active ? 'فعال‌سازی مجدد حساب' : 'تعلیق موقت حساب کاربری',
-    message: user.is_active
-      ? 'دسترسی حساب کاربری شما توسط مدیر مؤسسه مجدداً فعال شد.'
-      : 'حساب کاربری شما موقتاً توسط مدیر مؤسسه معلق شده است.',
-    type: 'system',
-    link: '/dashboard/profile',
-  })
-  res.json(toUserResponse(user))
+  res.status(201).json(role)
 })
 
-app.get('/api/v1/admin/settings', requireRole('admin'), (_req, res) => {
-  res.json({ ...platformSettings })
+app.patch(
+  '/api/v1/admin/roles/:roleId',
+  checkPermission('admin:roles:manage'),
+  (req: AuthedRequest, res) => {
+    const parsed = roleUpdateSchema.safeParse(req.body)
+    if (!parsed.success) {
+      sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+      return
+    }
+    const existing = getRoleById(String(req.params.roleId))
+    if (!existing) {
+      sendError(res, 404, 'ROLE_NOT_FOUND', 'Role not found')
+      return
+    }
+    const validPerms = new Set(listPermissions().map((p) => p.code))
+    const invalidPerms = parsed.data.permissions.filter((p) => !validPerms.has(p))
+    if (invalidPerms.length > 0) {
+      sendError(res, 422, 'INVALID_PERMISSIONS', 'Unknown permissions provided', { invalidPerms })
+      return
+    }
+    // Keep admin:roles:manage on system admin so admin cannot lock out RBAC
+    const permCodes =
+      existing.code === 'admin'
+        ? Array.from(new Set([...parsed.data.permissions, 'admin:roles:manage', 'admin:dashboard']))
+        : parsed.data.permissions
+
+    const updated = updateRolePermissions(existing.id, {
+      name_fa: parsed.data.name_fa,
+      name_en: parsed.data.name_en,
+      description: parsed.data.description,
+      permission_codes: permCodes,
+    })
+    recordAuditEvent({
+      actor: req.currentUser!,
+      action: 'rbac.role_update',
+      entity_type: 'role',
+      entity_id: existing.id,
+      before: { permissions: existing.permissions },
+      after: { permissions: updated?.permissions ?? permCodes },
+    })
+    res.json(updated)
+  },
+)
+
+app.put(
+  '/api/v1/admin/users/:userId/roles',
+  checkPermission('admin:roles:manage'),
+  (req: AuthedRequest, res) => {
+    const parsed = userRolesUpdateSchema.safeParse(req.body)
+    if (!parsed.success) {
+      sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+      return
+    }
+    const user = getUserById(String(req.params.userId))
+    if (!user) {
+      sendError(res, 404, 'USER_NOT_FOUND', 'User not found')
+      return
+    }
+    const requestedCodes = Array.from(new Set(parsed.data.roles.map((r) => r.trim().toLowerCase())))
+    const availableCodes = new Set(listRoles().map((r) => r.code))
+    const unknownCodes = requestedCodes.filter((code) => !availableCodes.has(code))
+    if (unknownCodes.length > 0) {
+      sendError(res, 422, 'INVALID_ROLES', 'One or more roles do not exist', { unknownCodes })
+      return
+    }
+
+    if (
+      user.roles.includes('admin') &&
+      !requestedCodes.includes('admin') &&
+      countActiveAdminsExcluding(user.id) === 0
+    ) {
+      sendError(
+        res,
+        409,
+        'CANNOT_REMOVE_LAST_ADMIN',
+        'Cannot remove admin role from the last active administrator',
+      )
+      return
+    }
+
+    const beforeRoles = [...user.roles]
+    const updated = setUserRoles(user.id, requestedCodes) ?? user
+
+    recordAuditEvent({
+      actor: req.currentUser!,
+      action: 'rbac.user_roles_update',
+      entity_type: 'user',
+      entity_id: updated.id,
+      before: { roles: beforeRoles },
+      after: { roles: updated.roles },
+    })
+    createNotification({
+      user_id: updated.id,
+      title: 'به‌روزرسانی نقش‌های کاربری',
+      message: `نقش‌های حساب کاربری شما توسط مدیر سامانه به «${updated.roles.join('، ')}» به‌روزرسانی شد.`,
+      type: 'system',
+      link: '/dashboard/profile',
+    })
+    res.json(toUserResponse(updated))
+  },
+)
+
+app.get('/api/v1/admin/settings', checkPermission('admin:settings:manage'), (_req, res) => {
+  res.json(getPlatformSettings())
 })
 
-app.put('/api/v1/admin/settings', requireRole('admin'), (req: AuthedRequest, res) => {
+app.put('/api/v1/admin/settings', checkPermission('admin:settings:manage'), (req: AuthedRequest, res) => {
   const parsed = platformSettingsUpdateSchema.safeParse(req.body)
   if (!parsed.success) {
     sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
     return
   }
-  const before = { ...platformSettings }
-  const updates = parsed.data
-  for (const [key, value] of Object.entries(updates)) {
+  const before = getPlatformSettings()
+  const next = { ...before }
+  for (const [key, value] of Object.entries(parsed.data)) {
     if (value !== undefined) {
-      ;(platformSettings as unknown as Record<string, unknown>)[key] = value
+      ;(next as unknown as Record<string, unknown>)[key] = value
     }
   }
+  savePlatformSettings(next)
   recordAuditEvent({
     actor: req.currentUser!,
     action: 'settings.update',
     entity_type: 'platform_settings',
     entity_id: 'global',
-    before,
-    after: { ...platformSettings },
+    before: before as unknown as Record<string, unknown>,
+    after: next as unknown as Record<string, unknown>,
   })
-  res.json({ ...platformSettings })
+  res.json(next)
 })
 
-app.get('/api/v1/admin/instructors', requireRole('admin'), (_req, res) => {
-  const instructors = Array.from(usersById.values())
-    .filter((u) => u.role === 'instructor')
-    .sort((a, b) => b.created_at.localeCompare(a.created_at))
+app.get('/api/v1/admin/instructors', checkPermission('admin:instructors:manage'), (_req, res) => {
+  const instructors = listUsers().filter((u) => u.roles.includes('instructor'))
   res.json(instructors.map(toUserResponse))
 })
 
-app.get('/api/v1/admin/instructors/pending', requireRole('admin'), (_req, res) => {
-  const pending = Array.from(usersById.values())
-    .filter((u) => u.role === 'instructor' && !u.is_approved)
-    .sort((a, b) => a.created_at.localeCompare(b.created_at))
-  res.json(pending.map(toUserResponse))
-})
+app.get(
+  '/api/v1/admin/instructors/pending',
+  checkPermission('admin:instructors:manage'),
+  (_req, res) => {
+    const pending = listUsers()
+      .filter((u) => u.roles.includes('instructor') && !u.is_approved)
+      .sort((a, b) => a.created_at.localeCompare(b.created_at))
+    res.json(pending.map(toUserResponse))
+  },
+)
 
-app.patch('/api/v1/admin/instructors/:instructorId/approve', requireRole('admin'), (req: AuthedRequest, res) => {
-  const instructor = usersById.get(String(req.params.instructorId))
-  if (!instructor || instructor.role !== 'instructor') {
-    sendError(res, 404, 'INSTRUCTOR_NOT_FOUND', 'Instructor not found')
-    return
-  }
-  const before = { is_approved: instructor.is_approved, rejection_reason: instructor.rejection_reason }
-  instructor.is_approved = true
-  instructor.rejection_reason = null
-  if (getInstructorSlots(instructor.id).length === 0) {
-    seedWeeklySlotsForInstructor(instructor.id, [10, 14, 17])
-  }
-  createNotification({
-    user_id: instructor.id,
-    title: 'تأیید پرونده مدرس',
-    message: 'پرونده و مدارک تدریس شما توسط مدیر مؤسسه تأیید شد و اکنون در فهرست کشف مدرسان نمایش داده می‌شوید.',
-    type: 'system',
-    link: '/dashboard/instructor',
-  })
-  recordAuditEvent({
-    actor: req.currentUser!,
-    action: 'instructor.approve',
-    entity_type: 'user',
-    entity_id: instructor.id,
-    before,
-    after: { is_approved: true, rejection_reason: null },
-  })
-  res.json(toUserResponse(instructor))
-})
+app.patch(
+  '/api/v1/admin/instructors/:instructorId/approve',
+  checkPermission('admin:instructors:manage'),
+  (req: AuthedRequest, res) => {
+    const instructor = getUserById(String(req.params.instructorId))
+    if (!instructor || !instructor.roles.includes('instructor')) {
+      sendError(res, 404, 'INSTRUCTOR_NOT_FOUND', 'Instructor not found')
+      return
+    }
+    const before = { is_approved: instructor.is_approved, rejection_reason: instructor.rejection_reason }
+    const updated =
+      updateUser(instructor.id, { is_approved: true, rejection_reason: null }) ?? instructor
+    if (getInstructorSlots(updated.id).length === 0) {
+      seedWeeklySlotsForInstructor(updated.id, [10, 14, 17])
+    }
+    createNotification({
+      user_id: updated.id,
+      title: 'تأیید پرونده مدرس',
+      message:
+        'پرونده و مدارک تدریس شما توسط مدیر مؤسسه تأیید شد و اکنون در فهرست کشف مدرسان نمایش داده می‌شوید.',
+      type: 'system',
+      link: '/dashboard/instructor',
+    })
+    recordAuditEvent({
+      actor: req.currentUser!,
+      action: 'instructor.approve',
+      entity_type: 'user',
+      entity_id: updated.id,
+      before,
+      after: { is_approved: true, rejection_reason: null },
+    })
+    res.json(toUserResponse(updated))
+  },
+)
 
-app.patch('/api/v1/admin/instructors/:instructorId/reject', requireRole('admin'), (req: AuthedRequest, res) => {
-  const parsed = instructorRejectSchema.safeParse(req.body ?? {})
-  if (!parsed.success) {
-    sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
-    return
-  }
-  const instructor = usersById.get(String(req.params.instructorId))
-  if (!instructor || instructor.role !== 'instructor') {
-    sendError(res, 404, 'INSTRUCTOR_NOT_FOUND', 'Instructor not found')
-    return
-  }
-  const reason =
-    parsed.data.reason && parsed.data.reason.length > 0
-      ? parsed.data.reason
-      : 'مدارک و اطلاعات پروفایل نیازمند تکمیل و بازبینی مجدد است.'
-  const before = { is_approved: instructor.is_approved, rejection_reason: instructor.rejection_reason }
-  instructor.is_approved = false
-  instructor.rejection_reason = reason
-  createNotification({
-    user_id: instructor.id,
-    title: 'نیاز به تکمیل مدارک مدرس',
-    message: `پرونده شما رد/معلق شد. دلیل: ${reason}`,
-    type: 'system',
-    link: '/dashboard/profile',
-  })
-  recordAuditEvent({
-    actor: req.currentUser!,
-    action: 'instructor.reject',
-    entity_type: 'user',
-    entity_id: instructor.id,
-    before,
-    after: { is_approved: false, rejection_reason: reason },
-    reason,
-  })
-  res.json(toUserResponse(instructor))
-})
+app.patch(
+  '/api/v1/admin/instructors/:instructorId/reject',
+  checkPermission('admin:instructors:manage'),
+  (req: AuthedRequest, res) => {
+    const parsed = instructorRejectSchema.safeParse(req.body ?? {})
+    if (!parsed.success) {
+      sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+      return
+    }
+    const instructor = getUserById(String(req.params.instructorId))
+    if (!instructor || !instructor.roles.includes('instructor')) {
+      sendError(res, 404, 'INSTRUCTOR_NOT_FOUND', 'Instructor not found')
+      return
+    }
+    const reason =
+      parsed.data.reason && parsed.data.reason.length > 0
+        ? parsed.data.reason
+        : 'مدارک و اطلاعات پروفایل نیازمند تکمیل و بازبینی مجدد است.'
+    const before = { is_approved: instructor.is_approved, rejection_reason: instructor.rejection_reason }
+    const updated = updateUser(instructor.id, { is_approved: false, rejection_reason: reason }) ?? instructor
+    createNotification({
+      user_id: updated.id,
+      title: 'نیاز به تکمیل مدارک مدرس',
+      message: `پرونده شما رد/معلق شد. دلیل: ${reason}`,
+      type: 'system',
+      link: '/dashboard/profile',
+    })
+    recordAuditEvent({
+      actor: req.currentUser!,
+      action: 'instructor.reject',
+      entity_type: 'user',
+      entity_id: updated.id,
+      before,
+      after: { is_approved: false, rejection_reason: reason },
+      reason,
+    })
+    res.json(toUserResponse(updated))
+  },
+)
 
-app.get('/api/v1/admin/bookings', requireRole('admin'), (_req, res) => {
-  const list = Array.from(bookingsById.values())
-    .sort((a, b) => b.start_at.localeCompare(a.start_at))
-    .map((booking) => ({
-      ...enrichBooking(booking),
-      history: bookingHistoryById.get(booking.id) ?? [],
-    }))
+app.get('/api/v1/admin/bookings', checkPermission('admin:bookings:manage'), (_req, res) => {
+  const list = listBookings().map((booking) => ({
+    ...enrichBooking(booking),
+    history: getBookingHistory(booking.id),
+  }))
   res.json(list)
 })
 
-app.patch('/api/v1/admin/bookings/:bookingId/status', requireRole('admin'), (req: AuthedRequest, res) => {
-  const parsed = adminBookingCancelSchema.safeParse(req.body)
-  if (!parsed.success) {
-    sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
-    return
-  }
-  const booking = bookingsById.get(String(req.params.bookingId))
-  if (!booking) {
-    sendError(res, 404, 'NOT_FOUND', 'Booking not found')
-    return
-  }
-  const prevStatus = booking.status
-  booking.status = 'cancelled_by_admin'
-  booking.session_status = 'cancelled'
-  const slot = slotsById.get(booking.slot_id)
-  if (slot && slot.booked_by_booking_id === booking.id) {
-    slot.is_booked = false
-    slot.booked_by_booking_id = null
-  }
-  recordBookingHistory({
-    booking_id: booking.id,
-    action: 'admin_cancel',
-    previous_value: prevStatus,
-    new_value: 'cancelled_by_admin',
-    actor: req.currentUser!,
-    reason: parsed.data.reason,
-  })
-  recordAuditEvent({
-    actor: req.currentUser!,
-    action: 'booking.cancel_admin',
-    entity_type: 'booking',
-    entity_id: booking.id,
-    before: { status: prevStatus },
-    after: { status: booking.status },
-    reason: parsed.data.reason,
-  })
-  for (const uid of [booking.student_id, booking.instructor_id]) {
-    createNotification({
-      user_id: uid,
-      title: 'لغو جلسه توسط مدیر مؤسسه',
-      message: `جلسه به دلیل زیر توسط مدیر لغو شد: ${parsed.data.reason}`,
-      type: 'booking',
-      link: '/dashboard/classes',
+app.patch(
+  '/api/v1/admin/bookings/:bookingId/status',
+  checkPermission('admin:bookings:manage'),
+  (req: AuthedRequest, res) => {
+    const parsed = adminBookingCancelSchema.safeParse(req.body)
+    if (!parsed.success) {
+      sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+      return
+    }
+    const booking = getBookingById(String(req.params.bookingId))
+    if (!booking) {
+      sendError(res, 404, 'NOT_FOUND', 'Booking not found')
+      return
+    }
+    const prevStatus = booking.status
+    booking.status = 'cancelled_by_admin'
+    booking.session_status = 'cancelled'
+    updateBooking(booking)
+    const slot = getSlotById(booking.slot_id)
+    if (slot && slot.booked_by_booking_id === booking.id) {
+      updateSlotBooking(slot.id, false, null)
+    }
+    recordBookingHistory({
+      booking_id: booking.id,
+      action: 'admin_cancel',
+      previous_value: prevStatus,
+      new_value: 'cancelled_by_admin',
+      actor: req.currentUser!,
+      reason: parsed.data.reason,
     })
-  }
-  res.json({
-    ...enrichBooking(booking),
-    history: bookingHistoryById.get(booking.id) ?? [],
-  })
-})
+    recordAuditEvent({
+      actor: req.currentUser!,
+      action: 'booking.cancel_admin',
+      entity_type: 'booking',
+      entity_id: booking.id,
+      before: { status: prevStatus },
+      after: { status: booking.status },
+      reason: parsed.data.reason,
+    })
+    for (const uid of [booking.student_id, booking.instructor_id]) {
+      createNotification({
+        user_id: uid,
+        title: 'لغو جلسه توسط مدیر مؤسسه',
+        message: `جلسه به دلیل زیر توسط مدیر لغو شد: ${parsed.data.reason}`,
+        type: 'booking',
+        link: '/dashboard/classes',
+      })
+    }
+    res.json({
+      ...enrichBooking(booking),
+      history: getBookingHistory(booking.id),
+    })
+  },
+)
 
-app.patch('/api/v1/admin/bookings/:bookingId/attendance', requireRole('admin'), (req: AuthedRequest, res) => {
-  const parsed = adminAttendanceCorrectionSchema.safeParse(req.body)
-  if (!parsed.success) {
-    sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
-    return
-  }
-  const booking = bookingsById.get(String(req.params.bookingId))
-  if (!booking) {
-    sendError(res, 404, 'NOT_FOUND', 'Booking not found')
-    return
-  }
-  const prevAttendance = booking.attendance
-  booking.attendance = parsed.data.attendance
-  booking.attendance_dispute_reason = null
-  recordBookingHistory({
-    booking_id: booking.id,
-    action: 'admin_attendance_correction',
-    previous_value: prevAttendance,
-    new_value: parsed.data.attendance,
-    actor: req.currentUser!,
-    reason: parsed.data.reason,
-  })
-  recordAuditEvent({
-    actor: req.currentUser!,
-    action: 'booking.attendance_correct',
-    entity_type: 'booking',
-    entity_id: booking.id,
-    before: { attendance: prevAttendance },
-    after: { attendance: parsed.data.attendance },
-    reason: parsed.data.reason,
-  })
-  for (const uid of [booking.student_id, booking.instructor_id]) {
-    createNotification({
-      user_id: uid,
-      title: 'اصلاح وضعیت حضور و غیاب',
-      message: `وضعیت حضور و غیاب جلسه توسط مدیر به «${parsed.data.attendance}» تغییر یافت (${parsed.data.reason}).`,
-      type: 'booking',
-      link: '/dashboard/classes',
+app.patch(
+  '/api/v1/admin/bookings/:bookingId/attendance',
+  checkPermission('admin:bookings:manage'),
+  (req: AuthedRequest, res) => {
+    const parsed = adminAttendanceCorrectionSchema.safeParse(req.body)
+    if (!parsed.success) {
+      sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+      return
+    }
+    const booking = getBookingById(String(req.params.bookingId))
+    if (!booking) {
+      sendError(res, 404, 'NOT_FOUND', 'Booking not found')
+      return
+    }
+    const prevAttendance = booking.attendance
+    booking.attendance = parsed.data.attendance
+    booking.attendance_dispute_reason = null
+    updateBooking(booking)
+    recordBookingHistory({
+      booking_id: booking.id,
+      action: 'admin_attendance_correction',
+      previous_value: prevAttendance,
+      new_value: parsed.data.attendance,
+      actor: req.currentUser!,
+      reason: parsed.data.reason,
     })
-  }
-  res.json({
-    ...enrichBooking(booking),
-    history: bookingHistoryById.get(booking.id) ?? [],
-  })
-})
+    recordAuditEvent({
+      actor: req.currentUser!,
+      action: 'booking.attendance_correct',
+      entity_type: 'booking',
+      entity_id: booking.id,
+      before: { attendance: prevAttendance },
+      after: { attendance: parsed.data.attendance },
+      reason: parsed.data.reason,
+    })
+    for (const uid of [booking.student_id, booking.instructor_id]) {
+      createNotification({
+        user_id: uid,
+        title: 'اصلاح وضعیت حضور و غیاب',
+        message: `وضعیت حضور و غیاب جلسه توسط مدیر به «${parsed.data.attendance}» تغییر یافت (${parsed.data.reason}).`,
+        type: 'booking',
+        link: '/dashboard/classes',
+      })
+    }
+    res.json({
+      ...enrichBooking(booking),
+      history: getBookingHistory(booking.id),
+    })
+  },
+)
 
-app.get('/api/v1/admin/reviews', requireRole('admin'), (_req, res) => {
-  const moderationRequests = Array.from(reviewModerationById.values())
-  const items = Array.from(reviewsById.values())
-    .sort((a, b) => b.created_at.localeCompare(a.created_at))
-    .map((review) => {
-      const instructor = usersById.get(review.instructor_id)
-      const modRequest =
-        moderationRequests.find((m) => m.review_id === review.id && m.status === 'pending') ??
-        moderationRequests.find((m) => m.review_id === review.id) ??
-        null
-      return {
-        ...review,
-        instructor_name: instructor?.full_name.trim() || instructor?.email.split('@')[0] || 'مدرس',
-        instructor_email: instructor?.email ?? '',
-        moderation_request: modRequest,
-      }
-    })
+app.get('/api/v1/admin/reviews', checkPermission('admin:reviews:moderate'), (_req, res) => {
+  const moderationRequests = listModerationRequests()
+  const items = listReviews().map((review) => {
+    const instructor = getUserById(review.instructor_id)
+    const modRequest =
+      moderationRequests.find((m) => m.review_id === review.id && m.status === 'pending') ??
+      moderationRequests.find((m) => m.review_id === review.id) ??
+      null
+    return {
+      ...review,
+      instructor_name: instructor?.full_name.trim() || instructor?.email.split('@')[0] || 'مدرس',
+      instructor_email: instructor?.email ?? '',
+      moderation_request: modRequest,
+    }
+  })
   res.json(items)
 })
 
-app.patch('/api/v1/admin/reviews/:reviewId/moderate', requireRole('admin'), (req: AuthedRequest, res) => {
-  const parsed = adminReviewModerateSchema.safeParse(req.body)
-  if (!parsed.success) {
-    sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
-    return
-  }
-  const review = reviewsById.get(String(req.params.reviewId))
-  if (!review) {
-    sendError(res, 404, 'NOT_FOUND', 'Review not found')
-    return
-  }
-  const prevStatus = review.moderation_status
-  const nowIso = new Date().toISOString()
-  review.moderation_status = parsed.data.moderation_status
-  review.moderation_reason = parsed.data.reason
-  review.moderated_at = nowIso
-  for (const modReq of reviewModerationById.values()) {
-    if (modReq.review_id === review.id && modReq.status === 'pending') {
-      modReq.status = 'resolved'
-      modReq.admin_note = parsed.data.reason
-      modReq.resolved_at = nowIso
+app.patch(
+  '/api/v1/admin/reviews/:reviewId/moderate',
+  checkPermission('admin:reviews:moderate'),
+  (req: AuthedRequest, res) => {
+    const parsed = adminReviewModerateSchema.safeParse(req.body)
+    if (!parsed.success) {
+      sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+      return
     }
-  }
-  recordAuditEvent({
-    actor: req.currentUser!,
-    action: 'review.moderate',
-    entity_type: 'review',
-    entity_id: review.id,
-    before: { moderation_status: prevStatus },
-    after: { moderation_status: review.moderation_status },
-    reason: parsed.data.reason,
-  })
-  res.json(review)
-})
+    const review = getReviewById(String(req.params.reviewId))
+    if (!review) {
+      sendError(res, 404, 'NOT_FOUND', 'Review not found')
+      return
+    }
+    const prevStatus = review.moderation_status
+    const nowIso = new Date().toISOString()
+    updateReviewModeration(review.id, parsed.data.moderation_status, parsed.data.reason, nowIso)
+    review.moderation_status = parsed.data.moderation_status
+    review.moderation_reason = parsed.data.reason
+    review.moderated_at = nowIso
 
-app.get('/api/v1/admin/complaints', requireRole('admin'), (_req, res) => {
-  const items = Array.from(complaintsById.values())
-    .sort((a, b) => b.created_at.localeCompare(a.created_at))
-    .map((complaint) => {
-      const submitter = usersById.get(complaint.user_id)
-      const userName = submitter
-        ? submitter.full_name.trim() || submitter.email.split('@')[0]
-        : 'Unknown'
-      return {
-        ...complaint,
-        user_name: userName,
-        user_email: submitter?.email ?? 'unknown@institute.com',
-      }
+    recordAuditEvent({
+      actor: req.currentUser!,
+      action: 'review.moderate',
+      entity_type: 'review',
+      entity_id: review.id,
+      before: { moderation_status: prevStatus },
+      after: { moderation_status: review.moderation_status },
+      reason: parsed.data.reason,
     })
+    res.json(review)
+  },
+)
+
+app.get('/api/v1/admin/complaints', checkPermission('admin:complaints:manage'), (_req, res) => {
+  const items = listComplaints().map((complaint) => {
+    const submitter = getUserById(complaint.user_id)
+    const userName = submitter
+      ? submitter.full_name.trim() || submitter.email.split('@')[0]
+      : 'Unknown'
+    return {
+      ...complaint,
+      user_name: userName,
+      user_email: submitter?.email ?? 'unknown@institute.com',
+    }
+  })
   res.json(items)
 })
 
-app.patch('/api/v1/admin/complaints/:complaintId', requireRole('admin'), (req: AuthedRequest, res) => {
-  const parsed = adminComplaintUpdateSchema.safeParse(req.body)
-  if (!parsed.success) {
-    sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
-    return
-  }
-  const complaint = complaintsById.get(String(req.params.complaintId))
-  if (!complaint) {
-    sendError(res, 404, 'COMPLAINT_NOT_FOUND', 'Complaint not found')
-    return
-  }
-  const before = {
-    status: complaint.status,
-    admin_reply: complaint.admin_reply,
-    assigned_to: complaint.assigned_to,
-  }
-  const d = parsed.data
-  if (d.status !== undefined) complaint.status = d.status
-  if (d.internal_note !== undefined) complaint.internal_note = d.internal_note.trim()
-  if (d.assigned_to !== undefined) complaint.assigned_to = d.assigned_to?.trim() || null
-  let replyUpdated = false
-  if (d.admin_reply !== undefined) {
-    const trimmedReply = d.admin_reply.trim()
-    if (trimmedReply !== complaint.admin_reply) {
-      complaint.admin_reply = trimmedReply
-      complaint.responded_at = trimmedReply ? new Date().toISOString() : complaint.responded_at
-      replyUpdated = Boolean(trimmedReply)
+app.patch(
+  '/api/v1/admin/complaints/:complaintId',
+  checkPermission('admin:complaints:manage'),
+  (req: AuthedRequest, res) => {
+    const parsed = adminComplaintUpdateSchema.safeParse(req.body)
+    if (!parsed.success) {
+      sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+      return
     }
-  }
-  if (replyUpdated || d.status !== undefined) {
+    const complaint = getComplaintById(String(req.params.complaintId))
+    if (!complaint) {
+      sendError(res, 404, 'COMPLAINT_NOT_FOUND', 'Complaint not found')
+      return
+    }
+    const before = {
+      status: complaint.status,
+      admin_reply: complaint.admin_reply,
+      assigned_to: complaint.assigned_to,
+    }
+    const d = parsed.data
+    if (d.status !== undefined) complaint.status = d.status
+    if (d.internal_note !== undefined) complaint.internal_note = d.internal_note.trim()
+    if (d.assigned_to !== undefined) complaint.assigned_to = d.assigned_to?.trim() || null
+    let replyUpdated = false
+    if (d.admin_reply !== undefined) {
+      const trimmedReply = d.admin_reply.trim()
+      if (trimmedReply !== complaint.admin_reply) {
+        complaint.admin_reply = trimmedReply
+        complaint.responded_at = trimmedReply ? new Date().toISOString() : complaint.responded_at
+        replyUpdated = Boolean(trimmedReply)
+      }
+    }
+    updateComplaint(complaint)
+
+    if (replyUpdated || d.status !== undefined) {
+      createNotification({
+        user_id: complaint.user_id,
+        title: replyUpdated ? 'پاسخ مدیر به تیکت پشتیبانی' : 'به‌روزرسانی وضعیت تیکت پشتیبانی',
+        message: replyUpdated
+          ? `پاسخ رسمی مدیر برای تیکت «${complaint.subject}» ثبت شد.`
+          : `وضعیت تیکت «${complaint.subject}» به‌روزرسانی شد.`,
+        type: 'support',
+        link: '/dashboard/support',
+      })
+    }
+    recordAuditEvent({
+      actor: req.currentUser!,
+      action: 'complaint.update',
+      entity_type: 'complaint',
+      entity_id: complaint.id,
+      before,
+      after: {
+        status: complaint.status,
+        has_admin_reply: Boolean(complaint.admin_reply),
+        assigned_to: complaint.assigned_to,
+      },
+    })
+    const submitter = getUserById(complaint.user_id)
+    res.json({
+      ...complaint,
+      user_name: submitter ? submitter.full_name.trim() || submitter.email.split('@')[0] : 'Unknown',
+      user_email: submitter?.email ?? 'unknown@institute.com',
+    })
+  },
+)
+
+app.patch(
+  '/api/v1/admin/complaints/:complaintId/status',
+  checkPermission('admin:complaints:manage'),
+  (req: AuthedRequest, res) => {
+    const parsed = complaintStatusUpdateSchema.safeParse(req.body)
+    if (!parsed.success) {
+      sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+      return
+    }
+    const complaint = getComplaintById(String(req.params.complaintId))
+    if (!complaint) {
+      sendError(res, 404, 'COMPLAINT_NOT_FOUND', 'Complaint not found')
+      return
+    }
+    const prevStatus = complaint.status
+    complaint.status = parsed.data.status
+    updateComplaint(complaint)
     createNotification({
       user_id: complaint.user_id,
-      title: replyUpdated ? 'پاسخ مدیر به تیکت پشتیبانی' : 'به‌روزرسانی وضعیت تیکت پشتیبانی',
-      message: replyUpdated
-        ? `پاسخ رسمی مدیر برای تیکت «${complaint.subject}» ثبت شد.`
-        : `وضعیت تیکت «${complaint.subject}» به‌روزرسانی شد.`,
+      title: 'به‌روزرسانی وضعیت تیکت پشتیبانی',
+      message: `وضعیت تیکت «${complaint.subject}» به ${
+        parsed.data.status === 'resolved' ? 'حل‌شده' : 'در حال بررسی'
+      } تغییر یافت.`,
       type: 'support',
       link: '/dashboard/support',
     })
-  }
-  recordAuditEvent({
-    actor: req.currentUser!,
-    action: 'complaint.update',
-    entity_type: 'complaint',
-    entity_id: complaint.id,
-    before,
-    after: {
-      status: complaint.status,
-      has_admin_reply: Boolean(complaint.admin_reply),
-      assigned_to: complaint.assigned_to,
-    },
-  })
-  const submitter = usersById.get(complaint.user_id)
-  res.json({
-    ...complaint,
-    user_name: submitter ? submitter.full_name.trim() || submitter.email.split('@')[0] : 'Unknown',
-    user_email: submitter?.email ?? 'unknown@institute.com',
-  })
+    recordAuditEvent({
+      actor: req.currentUser!,
+      action: 'complaint.status',
+      entity_type: 'complaint',
+      entity_id: complaint.id,
+      before: { status: prevStatus },
+      after: { status: complaint.status },
+    })
+    res.json(complaint)
+  },
+)
+
+app.get('/api/v1/admin/taxonomy', checkPermission('admin:taxonomy:manage'), (_req, res) => {
+  res.json(listTaxonomy(false))
 })
 
-app.patch('/api/v1/admin/complaints/:complaintId/status', requireRole('admin'), (req: AuthedRequest, res) => {
-  const parsed = complaintStatusUpdateSchema.safeParse(req.body)
-  if (!parsed.success) {
-    sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
-    return
-  }
-  const complaint = complaintsById.get(String(req.params.complaintId))
-  if (!complaint) {
-    sendError(res, 404, 'COMPLAINT_NOT_FOUND', 'Complaint not found')
-    return
-  }
-  const prevStatus = complaint.status
-  complaint.status = parsed.data.status
-  createNotification({
-    user_id: complaint.user_id,
-    title: 'به‌روزرسانی وضعیت تیکت پشتیبانی',
-    message: `وضعیت تیکت «${complaint.subject}» به ${
-      parsed.data.status === 'resolved' ? 'حل‌شده' : 'در حال بررسی'
-    } تغییر یافت.`,
-    type: 'support',
-    link: '/dashboard/support',
-  })
-  recordAuditEvent({
-    actor: req.currentUser!,
-    action: 'complaint.status',
-    entity_type: 'complaint',
-    entity_id: complaint.id,
-    before: { status: prevStatus },
-    after: { status: complaint.status },
-  })
-  res.json(complaint)
-})
-
-app.get('/api/v1/admin/taxonomy', requireRole('admin'), (_req, res) => {
-  const items = Array.from(taxonomyById.values()).sort((a, b) => a.created_at.localeCompare(b.created_at))
-  res.json(items)
-})
-
-app.post('/api/v1/admin/taxonomy', requireRole('admin'), (req: AuthedRequest, res) => {
+app.post('/api/v1/admin/taxonomy', checkPermission('admin:taxonomy:manage'), (req: AuthedRequest, res) => {
   const parsed = taxonomyCreateSchema.safeParse(req.body)
   if (!parsed.success) {
     sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
     return
   }
   const normalizedCode = parsed.data.code.toLowerCase()
-  const dup = Array.from(taxonomyById.values()).some(
-    (item) => item.kind === parsed.data.kind && item.code.toLowerCase() === normalizedCode,
-  )
-  if (dup) {
+  if (hasTaxonomyDuplicate(parsed.data.kind, normalizedCode)) {
     sendError(res, 409, 'TAXONOMY_EXISTS', 'A taxonomy item with this kind and code already exists')
     return
   }
@@ -3109,7 +3367,7 @@ app.post('/api/v1/admin/taxonomy', requireRole('admin'), (req: AuthedRequest, re
     active: parsed.data.active,
     created_at: new Date().toISOString(),
   }
-  taxonomyById.set(item.id, item)
+  insertTaxonomy(item)
   recordAuditEvent({
     actor: req.currentUser!,
     action: 'taxonomy.create',
@@ -3121,181 +3379,213 @@ app.post('/api/v1/admin/taxonomy', requireRole('admin'), (req: AuthedRequest, re
   res.status(201).json(item)
 })
 
-app.patch('/api/v1/admin/taxonomy/:itemId', requireRole('admin'), (req: AuthedRequest, res) => {
-  const parsed = taxonomyUpdateSchema.safeParse(req.body)
-  if (!parsed.success) {
-    sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
-    return
-  }
-  const item = taxonomyById.get(String(req.params.itemId))
-  if (!item) {
-    sendError(res, 404, 'NOT_FOUND', 'Taxonomy item not found')
-    return
-  }
-  const before = { label_fa: item.label_fa, label_en: item.label_en, active: item.active }
-  if (parsed.data.label_fa !== undefined) item.label_fa = parsed.data.label_fa
-  if (parsed.data.label_en !== undefined) item.label_en = parsed.data.label_en
-  if (parsed.data.active !== undefined) item.active = parsed.data.active
-  recordAuditEvent({
-    actor: req.currentUser!,
-    action: 'taxonomy.update',
-    entity_type: 'taxonomy',
-    entity_id: item.id,
-    before,
-    after: { label_fa: item.label_fa, label_en: item.label_en, active: item.active },
-  })
-  res.json(item)
-})
+app.patch(
+  '/api/v1/admin/taxonomy/:itemId',
+  checkPermission('admin:taxonomy:manage'),
+  (req: AuthedRequest, res) => {
+    const parsed = taxonomyUpdateSchema.safeParse(req.body)
+    if (!parsed.success) {
+      sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+      return
+    }
+    const item = getTaxonomyById(String(req.params.itemId))
+    if (!item) {
+      sendError(res, 404, 'NOT_FOUND', 'Taxonomy item not found')
+      return
+    }
+    const before = { label_fa: item.label_fa, label_en: item.label_en, active: item.active }
+    if (parsed.data.label_fa !== undefined) item.label_fa = parsed.data.label_fa
+    if (parsed.data.label_en !== undefined) item.label_en = parsed.data.label_en
+    if (parsed.data.active !== undefined) item.active = parsed.data.active
+    updateTaxonomy(item)
+    recordAuditEvent({
+      actor: req.currentUser!,
+      action: 'taxonomy.update',
+      entity_type: 'taxonomy',
+      entity_id: item.id,
+      before,
+      after: { label_fa: item.label_fa, label_en: item.label_en, active: item.active },
+    })
+    res.json(item)
+  },
+)
 
-app.delete('/api/v1/admin/taxonomy/:itemId', requireRole('admin'), (req: AuthedRequest, res) => {
-  const item = taxonomyById.get(String(req.params.itemId))
-  if (!item) {
-    sendError(res, 404, 'NOT_FOUND', 'Taxonomy item not found')
-    return
-  }
-  taxonomyById.delete(item.id)
-  recordAuditEvent({
-    actor: req.currentUser!,
-    action: 'taxonomy.delete',
-    entity_type: 'taxonomy',
-    entity_id: item.id,
-    before: { kind: item.kind, code: item.code, label_fa: item.label_fa },
-    after: null,
-  })
-  res.status(204).send()
-})
+app.delete(
+  '/api/v1/admin/taxonomy/:itemId',
+  checkPermission('admin:taxonomy:manage'),
+  (req: AuthedRequest, res) => {
+    const item = getTaxonomyById(String(req.params.itemId))
+    if (!item) {
+      sendError(res, 404, 'NOT_FOUND', 'Taxonomy item not found')
+      return
+    }
+    deleteTaxonomy(item.id)
+    recordAuditEvent({
+      actor: req.currentUser!,
+      action: 'taxonomy.delete',
+      entity_type: 'taxonomy',
+      entity_id: item.id,
+      before: { kind: item.kind, code: item.code, label_fa: item.label_fa },
+      after: null,
+    })
+    res.status(204).send()
+  },
+)
 
-app.get('/api/v1/admin/integrations/smtp', requireRole('admin'), (_req, res) => {
+app.get('/api/v1/admin/integrations/smtp', checkPermission('admin:settings:manage'), (_req, res) => {
   res.json(getMaskedSmtpConfig())
 })
 
-app.put('/api/v1/admin/integrations/smtp', requireRole('admin'), (req: AuthedRequest, res) => {
-  const parsed = smtpUpdateSchema.safeParse(req.body)
-  if (!parsed.success) {
-    sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
-    return
-  }
-  const d = parsed.data
-  smtpSettings.host = d.host
-  smtpSettings.port = d.port
-  smtpSettings.username = d.username
-  if (d.password && d.password.trim() !== '') {
-    smtpSettings.password = d.password
-  }
-  smtpSettings.sender_name = d.sender_name
-  smtpSettings.sender_email = d.sender_email
-  smtpSettings.use_tls = d.use_tls
-  recordAuditEvent({
-    actor: req.currentUser!,
-    action: 'integrations.smtp_update',
-    entity_type: 'smtp_settings',
-    entity_id: 'global',
-    before: null,
-    after: {
-      host: smtpSettings.host,
-      port: smtpSettings.port,
-      sender_email: smtpSettings.sender_email,
-      use_tls: smtpSettings.use_tls,
-      password_updated: Boolean(d.password && d.password.trim() !== ''),
-    },
-  })
-  res.json(getMaskedSmtpConfig())
-})
+app.put(
+  '/api/v1/admin/integrations/smtp',
+  checkPermission('admin:settings:manage'),
+  (req: AuthedRequest, res) => {
+    const parsed = smtpUpdateSchema.safeParse(req.body)
+    if (!parsed.success) {
+      sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+      return
+    }
+    const d = parsed.data
+    const smtp = getSmtpSettings()
+    smtp.host = d.host
+    smtp.port = d.port
+    smtp.username = d.username
+    if (d.password && d.password.trim() !== '') {
+      smtp.password = d.password
+    }
+    smtp.sender_name = d.sender_name
+    smtp.sender_email = d.sender_email
+    smtp.use_tls = d.use_tls
+    saveSmtpSettings(smtp)
+    recordAuditEvent({
+      actor: req.currentUser!,
+      action: 'integrations.smtp_update',
+      entity_type: 'smtp_settings',
+      entity_id: 'global',
+      before: null,
+      after: {
+        host: smtp.host,
+        port: smtp.port,
+        sender_email: smtp.sender_email,
+        use_tls: smtp.use_tls,
+        password_updated: Boolean(d.password && d.password.trim() !== ''),
+      },
+    })
+    res.json(getMaskedSmtpConfig())
+  },
+)
 
-app.post('/api/v1/admin/integrations/smtp/test', requireRole('admin'), (req: AuthedRequest, res) => {
-  const parsed = smtpTestSchema.safeParse(req.body)
-  if (!parsed.success) {
-    sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
-    return
-  }
-  const nowIso = new Date().toISOString()
-  smtpSettings.last_test_at = nowIso
-  smtpSettings.last_test_status = `ارسال آزمایشی به ${parsed.data.recipient_email} با موفقیت شبیه‌سازی شد.`
-  recordAuditEvent({
-    actor: req.currentUser!,
-    action: 'integrations.smtp_test',
-    entity_type: 'smtp_settings',
-    entity_id: 'global',
-    before: null,
-    after: { recipient_email: parsed.data.recipient_email, tested_at: nowIso },
-  })
-  res.json(getMaskedSmtpConfig())
-})
+app.post(
+  '/api/v1/admin/integrations/smtp/test',
+  checkPermission('admin:settings:manage'),
+  (req: AuthedRequest, res) => {
+    const parsed = smtpTestSchema.safeParse(req.body)
+    if (!parsed.success) {
+      sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+      return
+    }
+    const nowIso = new Date().toISOString()
+    const smtp = getSmtpSettings()
+    smtp.last_test_at = nowIso
+    smtp.last_test_status = `ارسال آزمایشی به ${parsed.data.recipient_email} با موفقیت شبیه‌سازی شد.`
+    saveSmtpSettings(smtp)
+    recordAuditEvent({
+      actor: req.currentUser!,
+      action: 'integrations.smtp_test',
+      entity_type: 'smtp_settings',
+      entity_id: 'global',
+      before: null,
+      after: { recipient_email: parsed.data.recipient_email, tested_at: nowIso },
+    })
+    res.json(getMaskedSmtpConfig())
+  },
+)
 
-app.get('/api/v1/admin/integrations/payment', requireRole('admin'), (_req, res) => {
+app.get('/api/v1/admin/integrations/payment', checkPermission('admin:settings:manage'), (_req, res) => {
   res.json(getMaskedPaymentConfig())
 })
 
-app.put('/api/v1/admin/integrations/payment', requireRole('admin'), (req: AuthedRequest, res) => {
-  const parsed = paymentUpdateSchema.safeParse(req.body)
-  if (!parsed.success) {
-    sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
-    return
-  }
-  const d = parsed.data
-  paymentSettings.provider = d.provider
-  paymentSettings.merchant_id = d.merchant_id
-  if (d.secret_key && d.secret_key.trim() !== '') {
-    paymentSettings.secret_key = d.secret_key
-  }
-  if (d.webhook_secret && d.webhook_secret.trim() !== '') {
-    paymentSettings.webhook_secret = d.webhook_secret
-  }
-  paymentSettings.currency = d.currency
-  paymentSettings.enabled_methods = [...d.enabled_methods]
-  paymentSettings.sandbox_mode = d.sandbox_mode
-  recordAuditEvent({
-    actor: req.currentUser!,
-    action: 'integrations.payment_update',
-    entity_type: 'payment_settings',
-    entity_id: 'global',
-    before: null,
-    after: {
-      provider: paymentSettings.provider,
-      sandbox_mode: paymentSettings.sandbox_mode,
-      enabled_methods: paymentSettings.enabled_methods,
-    },
-  })
-  res.json(getMaskedPaymentConfig())
+app.put(
+  '/api/v1/admin/integrations/payment',
+  checkPermission('admin:settings:manage'),
+  (req: AuthedRequest, res) => {
+    const parsed = paymentUpdateSchema.safeParse(req.body)
+    if (!parsed.success) {
+      sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+      return
+    }
+    const d = parsed.data
+    const payment = getPaymentSettings()
+    payment.provider = d.provider
+    payment.merchant_id = d.merchant_id
+    if (d.secret_key && d.secret_key.trim() !== '') {
+      payment.secret_key = d.secret_key
+    }
+    if (d.webhook_secret && d.webhook_secret.trim() !== '') {
+      payment.webhook_secret = d.webhook_secret
+    }
+    payment.currency = d.currency
+    payment.enabled_methods = [...d.enabled_methods]
+    payment.sandbox_mode = d.sandbox_mode
+    savePaymentSettings(payment)
+    recordAuditEvent({
+      actor: req.currentUser!,
+      action: 'integrations.payment_update',
+      entity_type: 'payment_settings',
+      entity_id: 'global',
+      before: null,
+      after: {
+        provider: payment.provider,
+        sandbox_mode: payment.sandbox_mode,
+        enabled_methods: payment.enabled_methods,
+      },
+    })
+    res.json(getMaskedPaymentConfig())
+  },
+)
+
+app.get('/api/v1/admin/policies', checkPermission('admin:settings:manage'), (_req, res) => {
+  res.json(getPolicyRetentionSettings())
 })
 
-app.get('/api/v1/admin/policies', requireRole('admin'), (_req, res) => {
-  res.json({ ...policyRetentionSettings })
-})
-
-app.put('/api/v1/admin/policies', requireRole('admin'), (req: AuthedRequest, res) => {
+app.put('/api/v1/admin/policies', checkPermission('admin:settings:manage'), (req: AuthedRequest, res) => {
   const parsed = policyRetentionUpdateSchema.safeParse(req.body)
   if (!parsed.success) {
     sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
     return
   }
-  const before = { ...policyRetentionSettings }
-  Object.assign(policyRetentionSettings, parsed.data)
+  const before = getPolicyRetentionSettings()
+  const next = { ...before, ...parsed.data }
+  savePolicyRetentionSettings(next)
   recordAuditEvent({
     actor: req.currentUser!,
     action: 'policies.update',
     entity_type: 'policy_retention',
     entity_id: 'global',
-    before,
-    after: { ...policyRetentionSettings },
+    before: before as unknown as Record<string, unknown>,
+    after: next as unknown as Record<string, unknown>,
   })
-  res.json({ ...policyRetentionSettings })
+  res.json(next)
 })
 
-app.get('/api/v1/admin/notification-templates', requireRole('admin'), (_req, res) => {
-  res.json(notificationTemplates.map((tpl) => ({ ...tpl })))
-})
+app.get(
+  '/api/v1/admin/notification-templates',
+  checkPermission('admin:settings:manage'),
+  (_req, res) => {
+    res.json(listNotificationTemplates())
+  },
+)
 
 app.put(
   '/api/v1/admin/notification-templates/:key',
-  requireRole('admin'),
+  checkPermission('admin:settings:manage'),
   (req: AuthedRequest, res) => {
     const parsed = notificationTemplateUpdateSchema.safeParse(req.body)
     if (!parsed.success) {
       sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
       return
     }
-    const tpl = notificationTemplates.find((item) => item.key === String(req.params.key))
+    const tpl = getNotificationTemplate(String(req.params.key))
     if (!tpl) {
       sendError(res, 404, 'NOT_FOUND', 'Notification template not found')
       return
@@ -3305,6 +3595,7 @@ app.put(
     tpl.channel_in_app = parsed.data.channel_in_app
     tpl.subject_fa = parsed.data.subject_fa
     tpl.body_fa = parsed.data.body_fa
+    saveNotificationTemplate(tpl)
     recordAuditEvent({
       actor: req.currentUser!,
       action: 'notification_template.update',
@@ -3313,11 +3604,11 @@ app.put(
       before,
       after: { ...tpl },
     })
-    res.json({ ...tpl })
+    res.json(tpl)
   },
 )
 
-app.get('/api/v1/admin/audit-logs', requireRole('admin'), (req, res) => {
+app.get('/api/v1/admin/audit-logs', checkPermission('admin:audit:view'), (req, res) => {
   const actor = typeof req.query.actor === 'string' ? req.query.actor.trim().toLowerCase() : ''
   const action = typeof req.query.action === 'string' ? req.query.action.trim().toLowerCase() : ''
   const entityType =
@@ -3325,7 +3616,7 @@ app.get('/api/v1/admin/audit-logs', requireRole('admin'), (req, res) => {
   const from = typeof req.query.from === 'string' ? req.query.from.trim() : ''
   const to = typeof req.query.to === 'string' ? req.query.to.trim() : ''
 
-  const filtered = auditEvents.filter((ev) => {
+  const filtered = listAuditEvents().filter((ev) => {
     if (actor && !ev.actor_email.toLowerCase().includes(actor)) return false
     if (action && !ev.action.toLowerCase().includes(action)) return false
     if (entityType && ev.entity_type.toLowerCase() !== entityType) return false
@@ -3336,12 +3627,12 @@ app.get('/api/v1/admin/audit-logs', requireRole('admin'), (req, res) => {
   res.json(filtered.slice(0, 200))
 })
 
-app.get('/api/v1/admin/stats/registrations', requireRole('admin'), (req, res) => {
+app.get('/api/v1/admin/stats/registrations', checkPermission('admin:analytics:view'), (req, res) => {
   const rawDays = Number(req.query.days)
   const windowDays = rawDays === 30 || rawDays === 90 ? rawDays : REGISTRATION_WINDOW_DAYS
 
   const countsByDay = new Map<string, number>()
-  for (const user of usersById.values()) {
+  for (const user of listUsers()) {
     const dayKey = user.created_at.slice(0, 10)
     countsByDay.set(dayKey, (countsByDay.get(dayKey) ?? 0) + 1)
   }
@@ -3357,13 +3648,13 @@ app.get('/api/v1/admin/stats/registrations', requireRole('admin'), (req, res) =>
   res.json({ days })
 })
 
-app.get('/api/v1/admin/analytics/summary', requireRole('admin'), (_req, res) => {
-  const allUsers = Array.from(usersById.values())
-  const students = allUsers.filter((u) => u.role === 'student')
-  const instructors = allUsers.filter((u) => u.role === 'instructor')
-  const admins = allUsers.filter((u) => u.role === 'admin')
+app.get('/api/v1/admin/analytics/summary', checkPermission('admin:analytics:view'), (_req, res) => {
+  const allUsers = listUsers()
+  const students = allUsers.filter((u) => u.roles.includes('student'))
+  const instructors = allUsers.filter((u) => u.roles.includes('instructor'))
+  const admins = allUsers.filter((u) => u.roles.includes('admin'))
 
-  const allBookings = Array.from(bookingsById.values())
+  const allBookings = listBookings()
   const bookingsBreakdown = {
     total: allBookings.length,
     confirmed: allBookings.filter((b) => b.status === 'confirmed' || b.status === 'rescheduled').length,
@@ -3380,17 +3671,18 @@ app.get('/api/v1/admin/analytics/summary', requireRole('admin'), (_req, res) => 
     pending: allBookings.filter((b) => b.attendance === 'pending').length,
   }
 
+  const settings = getPlatformSettings()
   let grossRevenue = 0
   for (const b of allBookings) {
     if (b.status === 'completed' && !b.is_trial) {
-      const inst = usersById.get(b.instructor_id)
-      grossRevenue += inst?.hourly_rate || platformSettings.default_hourly_rate
+      const inst = getUserById(b.instructor_id)
+      grossRevenue += inst?.hourly_rate || settings.default_hourly_rate
     }
   }
-  const commissionRevenue = Math.round((grossRevenue * platformSettings.commission_rate) / 100)
+  const commissionRevenue = Math.round((grossRevenue * settings.commission_rate) / 100)
   const netInstructorPayouts = Math.max(0, grossRevenue - commissionRevenue)
 
-  const allReviews = Array.from(reviewsById.values())
+  const allReviews = listReviews()
   const publishedReviews = allReviews.filter((r) => r.moderation_status === 'published')
   const avgPublishedRating =
     publishedReviews.length > 0
@@ -3401,7 +3693,7 @@ app.get('/api/v1/admin/analytics/summary', requireRole('admin'), (_req, res) => 
         )
       : 0
 
-  const allComplaints = Array.from(complaintsById.values())
+  const allComplaints = listComplaints()
   res.json({
     users: {
       total: allUsers.length,
@@ -3415,8 +3707,8 @@ app.get('/api/v1/admin/analytics/summary', requireRole('admin'), (_req, res) => 
     bookings: bookingsBreakdown,
     attendance: attendanceBreakdown,
     revenue: {
-      currency: platformSettings.currency,
-      commission_rate: platformSettings.commission_rate,
+      currency: settings.currency,
+      commission_rate: settings.commission_rate,
       gross_revenue: grossRevenue,
       commission_revenue: commissionRevenue,
       net_instructor_payouts: netInstructorPayouts,
@@ -3426,9 +3718,7 @@ app.get('/api/v1/admin/analytics/summary', requireRole('admin'), (_req, res) => 
       published: publishedReviews.length,
       hidden: allReviews.filter((r) => r.moderation_status === 'hidden').length,
       rejected: allReviews.filter((r) => r.moderation_status === 'rejected').length,
-      pending_moderation_requests: Array.from(reviewModerationById.values()).filter(
-        (m) => m.status === 'pending',
-      ).length,
+      pending_moderation_requests: listModerationRequests().filter((m) => m.status === 'pending').length,
       average_rating: avgPublishedRating,
     },
     complaints: {
@@ -3440,39 +3730,40 @@ app.get('/api/v1/admin/analytics/summary', requireRole('admin'), (_req, res) => 
   })
 })
 
-app.get('/api/v1/admin/health', requireRole('admin'), (_req, res) => {
-  const instructors = Array.from(usersById.values()).filter((u) => u.role === 'instructor')
+app.get('/api/v1/admin/health', checkPermission('admin:analytics:view'), (_req, res) => {
+  const instructors = listUsers().filter((u) => u.roles.includes('instructor'))
+  const settings = getPlatformSettings()
+  const smtp = getSmtpSettings()
+  const payment = getPaymentSettings()
   res.json({
     status: 'ok',
     uptime_seconds: Math.round(process.uptime()),
-    maintenance_mode: platformSettings.maintenance_mode,
-    smtp_configured: Boolean(smtpSettings.password || smtpSettings.host),
-    smtp_last_test_status: smtpSettings.last_test_status,
-    payment_provider: paymentSettings.provider,
-    payment_sandbox_mode: paymentSettings.sandbox_mode,
+    maintenance_mode: settings.maintenance_mode,
+    smtp_configured: Boolean(smtp.password || smtp.host),
+    smtp_last_test_status: smtp.last_test_status,
+    payment_provider: payment.provider,
+    payment_sandbox_mode: payment.sandbox_mode,
     pending_instructors: instructors.filter((u) => !u.is_approved && u.is_active).length,
-    open_complaints: Array.from(complaintsById.values()).filter((c) => c.status !== 'resolved').length,
-    pending_moderation: Array.from(reviewModerationById.values()).filter(
-      (m) => m.status === 'pending',
-    ).length,
-    unread_notifications_total: Array.from(notificationsById.values()).filter((n) => !n.is_read)
-      .length,
+    open_complaints: listComplaints().filter((c) => c.status !== 'resolved').length,
+    pending_moderation: listModerationRequests().filter((m) => m.status === 'pending').length,
+    unread_notifications_total: countUnreadNotifications(),
   })
 })
 
-app.get('/api/v1/admin/export/:exportType', requireRole('admin'), (req: AuthedRequest, res) => {
+app.get('/api/v1/admin/export/:exportType', checkPermission('admin:export'), (req: AuthedRequest, res) => {
   const exportType = String(req.params.exportType)
   const rows: string[] = []
   let filename = 'admin-export.csv'
+  const settings = getPlatformSettings()
 
   if (exportType === 'users') {
     filename = 'admin-users-export.csv'
     rows.push(
-      ['ID', 'FullName', 'Email', 'Role', 'Approved', 'Active', 'CreatedAt'].map(csvCell).join(','),
+      ['ID', 'FullName', 'Email', 'Roles', 'Approved', 'Active', 'CreatedAt'].map(csvCell).join(','),
     )
-    for (const u of usersById.values()) {
+    for (const u of listUsers()) {
       rows.push(
-        [u.id, u.full_name, u.email, u.role, u.is_approved, u.is_active, u.created_at]
+        [u.id, u.full_name, u.email, u.roles.join('|'), u.is_approved, u.is_active, u.created_at]
           .map(csvCell)
           .join(','),
       )
@@ -3484,7 +3775,7 @@ app.get('/api/v1/admin/export/:exportType', requireRole('admin'), (req: AuthedRe
         .map(csvCell)
         .join(','),
     )
-    for (const b of bookingsById.values()) {
+    for (const b of listBookings()) {
       const eb = enrichBooking(b)
       rows.push(
         [b.id, eb.student_name, eb.instructor_name, b.start_at, b.status, b.attendance, b.is_trial]
@@ -3499,7 +3790,7 @@ app.get('/api/v1/admin/export/:exportType', requireRole('admin'), (req: AuthedRe
         .map(csvCell)
         .join(','),
     )
-    for (const ev of auditEvents) {
+    for (const ev of listAuditEvents()) {
       rows.push(
         [ev.id, ev.actor_email, ev.action, ev.entity_type, ev.entity_id, ev.reason, ev.created_at]
           .map(csvCell)
@@ -3513,11 +3804,11 @@ app.get('/api/v1/admin/export/:exportType', requireRole('admin'), (req: AuthedRe
         .map(csvCell)
         .join(','),
     )
-    for (const b of bookingsById.values()) {
+    for (const b of listBookings()) {
       if (b.status !== 'completed') continue
       const eb = enrichBooking(b)
-      const gross = b.is_trial ? 0 : eb.instructor_rate || platformSettings.default_hourly_rate
-      const comm = Math.round((gross * platformSettings.commission_rate) / 100)
+      const gross = b.is_trial ? 0 : eb.instructor_rate || settings.default_hourly_rate
+      const comm = Math.round((gross * settings.commission_rate) / 100)
       rows.push(
         [b.id, eb.instructor_name, eb.student_name, b.start_at, gross, comm, Math.max(0, gross - comm)]
           .map(csvCell)
@@ -3540,16 +3831,12 @@ app.get('/api/v1/admin/export/:exportType', requireRole('admin'), (req: AuthedRe
   res.send('\uFEFF' + rows.join('\n'))
 })
 
-app.get('/api/v1/admin/quality', requireRole('admin'), (_req, res) => {
-  const suspendedUsers = Array.from(usersById.values()).filter(
-    (u) => MANAGED_ROLES.has(u.role) && !u.is_active,
+app.get('/api/v1/admin/quality', checkPermission('admin:analytics:view'), (_req, res) => {
+  const suspendedUsers = listUsers().filter(
+    (u) => !u.roles.includes('admin') && !u.is_active,
   ).length
-  const completedCount = Array.from(bookingsById.values()).filter(
-    (b) => b.status === 'completed',
-  ).length
-  const publishedReviews = Array.from(reviewsById.values()).filter(
-    (r) => r.moderation_status === 'published',
-  )
+  const completedCount = listBookings().filter((b) => b.status === 'completed').length
+  const publishedReviews = listReviews().filter((r) => r.moderation_status === 'published')
   const averageRating =
     publishedReviews.length > 0
       ? Number(

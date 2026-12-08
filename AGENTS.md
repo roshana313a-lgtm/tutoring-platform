@@ -42,22 +42,21 @@ multi-tenant organizations, calendar sync with Google/Outlook.
 ## 3. Technology Stack
 
 ### Backend
-- **Python 3.12+**
-- **FastAPI** (async), **Uvicorn**
-- **SQLAlchemy 2.0 (async)**; **Alembic** for database migrations (schema versioning)
-- **PostgreSQL 16**
-- **Redis 7** (cache + queue)
-- **ARQ** (or Celery) for background jobs (emails, notifications)
-- **Pydantic v2** for schemas & settings
-- **pytest**, **pytest-asyncio**, **httpx.AsyncClient**, **testcontainers**, **freezegun**
-- **ruff**, **mypy (strict)**, **pre-commit**
+- **Node.js 20+** with **TypeScript** (`tsx`), **Express 4**
+- **SQLite (`better-sqlite3`)** persisted at `backend/database.sqlite` (`backend/db.ts`, `backend/seed.ts`, `server/store.ts`)
+- **JWT (`jsonwebtoken`)** + **bcryptjs** authentication with multi-role payloads (`roles: string[]`)
+- **Dynamic RBAC** (`roles`, `permissions`, `role_permissions`, `user_roles` tables + `checkPermission(...)` middleware)
+- **Zod** for request validation and DTO schemas
+- **PostgreSQL 16 + FastAPI** remains the planned future production migration target (see `docs/DATABASE-DESIGN.md`)
 
 ### Frontend
 - **Vue 3** (Composition API, `<script setup>`)
 - **TypeScript** (strict)
 - **Vite**
-- **Pinia** (state), **Vue Router**
-- **TailwindCSS** + **shadcn-vue**-style primitives
+- **Pinia** (state), **Vue Router** (multi-role & permission-aware guards)
+- **TailwindCSS** + Cedar Green design tokens
+- **vue-i18n** (`fa` RTL / `en` LTR)
+- **Chart.js** + **Lucide icons**
 - **zod** + **vee-validate** (forms)
 - **Vitest** + **@vue/test-utils** (unit), **Playwright** (E2E)
 - **ESLint** + **Prettier**
@@ -65,7 +64,6 @@ multi-tenant organizations, calendar sync with Google/Outlook.
 ### Infra / Ops
 - **Docker** + **docker-compose** (local dev)
 - **GitHub Actions** (CI: lint, type-check, test, build)
-- **Conventional Commits** + **Changesets** (for versioning later)
 
 > **Every new dependency requires justification** in the current feature's `PLAN.md`
 > under a "Dependencies & Rationale" section.
@@ -155,27 +153,13 @@ update, test-related task, or other development task.
 
 ---
 
-## 6. Database Migrations
+## 6. Database Schema & Persistence (SQLite)
 
-Database initialization and every schema change MUST go through Alembic. A database
-is never brought up to date by any other means.
+The active application runtime uses **SQLite (`better-sqlite3`)** stored at `backend/database.sqlite` (configurable via `SQLITE_DB_PATH`).
 
-1. **Initialize the database with `alembic upgrade head`.** This is the only supported
-   way to create or update the schema, whether for a fresh local database, CI, or a
-   deployed environment.
-2. **Every schema change requires a revision.** Add a new revision under
-   `backend/alembic/versions/` and apply it with `alembic upgrade head`. Code that
-   depends on a schema change must not ship without its migration.
-3. **No manual DDL and no implicit schema creation.** Do not create, alter, or drop
-   tables, columns, indexes, or constraints by hand in PostgreSQL, and do not use
-   `Base.metadata.create_all()` (outside test fixtures that build a throwaway
-   database) as a substitute for a migration.
-4. **Migrations are reviewed together with the feature.** They belong in the same
-   branch as the code that depends on them and are part of the feature's completion
-   checks.
-5. **Migrations are reversible where practical.** Implement `downgrade()` alongside
-   `upgrade()`, and migrate from the repository root so the Alembic configuration is
-   resolved correctly.
+1. **Schema initialization & idempotent seeding:** `backend/db.ts` creates all relational tables (`users`, `roles`, `permissions`, `role_permissions`, `user_roles`, `availability_slots`, `bookings`, `classes`, `homework`, `evaluations`, `complaints`, `settings`, `audit_logs`, `notifications`, etc.) with foreign-key enforcement (`PRAGMA foreign_keys = ON`). `npx tsx backend/seed.ts` (and server boot) idempotently seeds default roles, permissions, admin (`admin@institute.com`), and demo records.
+2. **Parameterized queries only:** Every read/write in `server/store.ts` MUST use `better-sqlite3` prepared statements (`db.prepare(...).get/all/run(...)`); no raw string interpolation in SQL and no in-memory mock data fallbacks.
+3. **Future PostgreSQL migration:** For the planned production PostgreSQL migration, use `docs/DATABASE-DESIGN.md` and versioned Alembic migrations (`alembic upgrade head`).
 
 ---
 

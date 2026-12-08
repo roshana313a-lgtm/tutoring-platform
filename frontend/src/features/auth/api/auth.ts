@@ -14,7 +14,9 @@ export interface TeachingHistoryEntry {
 export interface User {
   id: string
   email: string
-  role: Role | 'admin'
+  role: Role | 'admin' | (string & {})
+  roles?: string[]
+  permissions?: string[]
   created_at: string
   full_name?: string
   phone_number?: string
