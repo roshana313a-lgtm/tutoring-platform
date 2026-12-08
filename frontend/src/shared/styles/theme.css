@@ -66,8 +66,11 @@
   --primary: #1f6f5c;
   --primary-hover: #2f8f76;
   --primary-light: #e6f2ee;
-  --bg: #f8fafc;
-  --bg-muted: #f1f5f9;
+  --primary-surface: linear-gradient(135deg, var(--primary-light) 0%, #f3f9f6 58%, #ffffff 100%);
+  --primary-border: rgba(31, 111, 92, 0.18);
+  --primary-glow: rgba(31, 111, 92, 0.14);
+  --bg: #f6f8f7;
+  --bg-muted: #eef3f0;
   --card-bg: #ffffff;
   --text: #0f172a;
   --text-muted: #64748b;
@@ -153,3 +156,32 @@ a:hover {
 .tabular {
   font-variant-numeric: tabular-nums;
 }
+
+/* Cedar Green brand presence across subpage headers and section headings */
+.dashboard-shell .dashboard-content .page-header {
+  background: var(--primary-surface);
+  border: 1px solid var(--primary-border);
+}
+
+.dashboard-shell .dashboard-content .page-header h2,
+.dashboard-shell .dashboard-content .panel-header h3,
+.dashboard-shell .dashboard-content .panel-head h3,
+.dashboard-shell .dashboard-content .section-head h3 {
+  position: relative;
+  padding-bottom: 8px;
+}
+
+.dashboard-shell .dashboard-content .page-header h2::after,
+.dashboard-shell .dashboard-content .panel-header h3::after,
+.dashboard-shell .dashboard-content .panel-head h3::after,
+.dashboard-shell .dashboard-content .section-head h3::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  inset-inline-start: 0;
+  width: 36px;
+  height: 2.5px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--primary) 0%, var(--primary-hover) 100%);
+}
+

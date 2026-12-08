@@ -794,12 +794,13 @@ onMounted(() => {
   gap: 20px;
   overflow: hidden;
   padding: 26px 30px;
+  border: 1px solid var(--primary-border);
   border-radius: var(--radius-lg);
   background:
-    radial-gradient(circle at 15% 18%, rgba(255, 255, 255, 0.14), transparent 46%),
-    linear-gradient(125deg, #0f172a 0%, #134e4a 58%, #1f6f5c 100%);
-  box-shadow: 0 18px 36px -14px rgba(15, 23, 42, 0.35);
-  color: #fff;
+    radial-gradient(circle at top left, rgba(31, 111, 92, 0.15), transparent 50%),
+    var(--primary-surface);
+  box-shadow: var(--shadow);
+  color: var(--text);
 }
 
 .hero-top {
@@ -824,11 +825,13 @@ onMounted(() => {
   width: 60px;
   height: 60px;
   overflow: hidden;
-  border: 2px solid rgba(255, 255, 255, 0.45);
+  border: 2px solid var(--card-bg);
   border-radius: 16px;
-  background: rgba(255, 255, 255, 0.16);
+  background: linear-gradient(135deg, var(--primary), var(--primary-hover));
+  color: #fff;
   font-size: 1.4rem;
   font-weight: 700;
+  box-shadow: 0 8px 20px -6px rgba(31, 111, 92, 0.45);
 }
 
 .hero-avatar img {
@@ -843,21 +846,21 @@ onMounted(() => {
 
 .hero-eyebrow {
   margin: 0 0 4px;
-  color: rgba(255, 255, 255, 0.78);
+  color: var(--primary);
   font-size: var(--font-size-xs);
-  font-weight: 600;
+  font-weight: 700;
 }
 
 .hero h2 {
   margin: 0;
-  color: #fff;
+  color: var(--text);
   font-size: 1.35rem;
   font-weight: 700;
 }
 
 .hero-subtitle {
   margin: 4px 0 0;
-  color: rgba(255, 255, 255, 0.8);
+  color: var(--text-muted);
   font-size: var(--font-size-sm);
 }
 
@@ -873,17 +876,20 @@ onMounted(() => {
   align-items: center;
   gap: 6px;
   padding: 6px 12px;
-  border: 1px solid rgba(255, 255, 255, 0.28);
+  border: 1px solid var(--primary-border);
   border-radius: 10px;
-  background: rgba(255, 255, 255, 0.14);
+  background: var(--card-bg);
+  color: var(--primary);
   font-size: var(--font-size-xs);
   font-weight: 700;
+  box-shadow: 0 4px 12px -6px rgba(31, 111, 92, 0.22);
   white-space: nowrap;
 }
 
 .hero-date {
-  color: rgba(255, 255, 255, 0.78);
+  color: var(--text-muted);
   font-size: var(--font-size-xs);
+  font-weight: 600;
   white-space: nowrap;
 }
 
@@ -898,21 +904,20 @@ onMounted(() => {
   align-items: center;
   gap: 12px;
   padding: 13px 16px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  border: 1px solid var(--primary-border);
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.1);
-  backdrop-filter: blur(8px);
+  background: rgba(255, 255, 255, 0.94);
 }
 
 .hero-health-icon {
   display: grid;
   place-items: center;
   flex: none;
-  width: 36px;
-  height: 36px;
+  width: 38px;
+  height: 38px;
   border-radius: 10px;
-  background: rgba(255, 255, 255, 0.16);
-  color: #fff;
+  background: var(--primary-light);
+  color: var(--primary);
 }
 
 .hero-health-copy {
@@ -923,13 +928,13 @@ onMounted(() => {
 }
 
 .hero-health-copy span {
-  color: rgba(255, 255, 255, 0.78);
+  color: var(--text-muted);
   font-size: 11px;
   font-weight: 600;
 }
 
 .hero-health-copy strong {
-  color: #fff;
+  color: var(--text);
   font-size: 1rem;
   font-weight: 700;
 }
@@ -1016,6 +1021,7 @@ onMounted(() => {
   gap: 8px;
   padding: 20px 22px;
   border: 1px solid var(--border);
+  border-top: 2px solid var(--primary);
   border-radius: var(--radius-lg);
   background: var(--card-bg);
   box-shadow: var(--shadow);
@@ -1027,6 +1033,7 @@ onMounted(() => {
 
 .stat-card:hover {
   border-color: rgba(31, 111, 92, 0.35);
+  border-top-color: var(--primary-hover);
   box-shadow: var(--shadow-hover);
   transform: translateY(-3px);
 }
@@ -1043,12 +1050,16 @@ onMounted(() => {
   place-items: center;
   width: 42px;
   height: 42px;
+  border: 1px solid rgba(31, 111, 92, 0.16);
   border-radius: 12px;
+  box-shadow:
+    0 0 0 4px rgba(31, 111, 92, 0.08),
+    0 6px 14px -4px rgba(31, 111, 92, 0.16);
 }
 
 .tone-emerald {
-  background: #ecfdf5;
-  color: #059669;
+  background: var(--primary-light);
+  color: var(--primary);
 }
 
 .tone-amber {
@@ -1146,10 +1157,24 @@ onMounted(() => {
 
 .section-head h3,
 .panel-head h3 {
+  position: relative;
   margin: 0;
+  padding-bottom: 8px;
   color: var(--text);
   font-size: 1rem;
   font-weight: 700;
+}
+
+.section-head h3::after,
+.panel-head h3::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  inset-inline-start: 0;
+  width: 36px;
+  height: 2.5px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--primary) 0%, var(--primary-hover) 100%);
 }
 
 .section-head p,

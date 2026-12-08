@@ -589,11 +589,11 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: 20px;
   padding: 26px 28px;
-  border: 1px solid rgba(31, 111, 92, 0.14);
+  border: 1px solid var(--primary-border);
   border-radius: var(--radius-lg);
   background:
-    radial-gradient(circle at top left, rgba(31, 111, 92, 0.08), transparent 48%),
-    linear-gradient(135deg, rgba(255, 255, 255, 0.96) 0%, rgba(240, 253, 249, 0.92) 100%);
+    radial-gradient(circle at top left, rgba(31, 111, 92, 0.15), transparent 50%),
+    var(--primary-surface);
   box-shadow: var(--shadow);
   backdrop-filter: blur(10px);
 }
@@ -620,12 +620,13 @@ onBeforeUnmount(() => {
   width: 60px;
   height: 60px;
   overflow: hidden;
-  border: 2px solid rgba(31, 111, 92, 0.25);
+  border: 2px solid var(--card-bg);
   border-radius: 16px;
   background: linear-gradient(135deg, var(--primary), var(--primary-hover));
   color: #fff;
   font-size: 1.35rem;
   font-weight: 700;
+  box-shadow: 0 8px 20px -6px rgba(31, 111, 92, 0.45);
 }
 
 .hero-avatar img {
@@ -669,9 +670,9 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: 8px;
   padding: 14px 16px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--primary-border);
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.85);
+  background: rgba(255, 255, 255, 0.94);
 }
 
 .level-up-meta,
@@ -835,6 +836,7 @@ onBeforeUnmount(() => {
   gap: 10px;
   padding: 22px 24px;
   border: 1px solid var(--border);
+  border-top: 2px solid var(--primary);
   border-radius: var(--radius-lg);
   background: var(--card-bg);
   box-shadow: var(--shadow);
@@ -848,6 +850,7 @@ onBeforeUnmount(() => {
 .stat-card:hover {
   transform: translateY(-3px);
   border-color: rgba(31, 111, 92, 0.35);
+  border-top-color: var(--primary-hover);
   box-shadow: var(--shadow-hover);
 }
 
@@ -863,12 +866,16 @@ onBeforeUnmount(() => {
   place-items: center;
   width: 44px;
   height: 44px;
+  border: 1px solid rgba(31, 111, 92, 0.16);
   border-radius: 12px;
+  box-shadow:
+    0 0 0 4px rgba(31, 111, 92, 0.08),
+    0 6px 14px -4px rgba(31, 111, 92, 0.16);
 }
 
 .tone-emerald {
-  background: #ecfdf5;
-  color: #059669;
+  background: var(--primary-light);
+  color: var(--primary);
 }
 
 .tone-amber {
@@ -958,10 +965,23 @@ onBeforeUnmount(() => {
 }
 
 .panel-header h3 {
+  position: relative;
   margin: 0;
+  padding-bottom: 8px;
   color: var(--text);
   font-size: 1rem;
   font-weight: 700;
+}
+
+.panel-header h3::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  inset-inline-start: 0;
+  width: 36px;
+  height: 2.5px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--primary) 0%, var(--primary-hover) 100%);
 }
 
 .panel-header p {

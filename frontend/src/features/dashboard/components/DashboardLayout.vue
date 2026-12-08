@@ -525,8 +525,9 @@ onBeforeUnmount(() => {
 <style scoped>
 .dashboard-layout {
   min-height: 100vh;
-  background: radial-gradient(circle at top left, rgba(31, 111, 92, 0.04), transparent 36%),
-    linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%);
+  background:
+    radial-gradient(circle at top left, rgba(31, 111, 92, 0.06), transparent 44%),
+    linear-gradient(180deg, var(--bg) 0%, #edf2ef 100%);
 }
 
 .sidebar {
@@ -539,9 +540,9 @@ onBeforeUnmount(() => {
   gap: 24px;
   width: 268px;
   height: 100vh;
-  padding: 28px 18px;
+  padding: 24px 18px;
   background: var(--card-bg);
-  border-left: 1px solid var(--border);
+  border-left: 1px solid var(--primary-border);
   box-shadow: var(--shadow);
 }
 
@@ -549,14 +550,17 @@ html[dir='ltr'] .sidebar {
   right: auto;
   left: 0;
   border-left: 0;
-  border-right: 1px solid var(--border);
+  border-right: 1px solid var(--primary-border);
 }
 
 .sidebar-brand {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 0 8px;
+  padding: 12px;
+  border: 1px solid rgba(31, 111, 92, 0.14);
+  border-radius: var(--radius);
+  background: linear-gradient(135deg, var(--primary-light) 0%, rgba(255, 255, 255, 0.9) 100%);
 }
 
 .logo-mark {
@@ -568,6 +572,7 @@ html[dir='ltr'] .sidebar {
 
 .sidebar-brand strong {
   display: block;
+  color: var(--primary);
   font-size: var(--font-size-body);
 }
 
@@ -597,7 +602,8 @@ html[dir='ltr'] .sidebar {
   transition:
     background 0.2s ease,
     color 0.2s ease,
-    transform 0.2s ease;
+    transform 0.2s ease,
+    box-shadow 0.2s ease;
 }
 
 .sidebar-link:hover {
@@ -622,10 +628,13 @@ html[dir='ltr'] .sidebar {
     transform 0.2s ease;
 }
 
-.sidebar-link.is-active {
-  background: var(--primary);
+.sidebar-link.is-active,
+.sidebar-link.is-active:hover {
+  background: linear-gradient(135deg, var(--primary) 0%, var(--primary-hover) 100%);
   color: #fff;
   font-weight: 700;
+  box-shadow: 0 8px 18px -6px rgba(31, 111, 92, 0.45);
+  transform: none;
 }
 
 .sidebar-link.is-active::before {
@@ -680,15 +689,20 @@ html[dir='ltr'] .dashboard-shell {
   justify-content: space-between;
   gap: 20px;
   padding: 14px 32px;
-  background: color-mix(in srgb, var(--card-bg) 88%, transparent);
-  border-bottom: 1px solid var(--border);
-  box-shadow: var(--shadow);
+  background: linear-gradient(
+    135deg,
+    var(--primary-light) 0%,
+    color-mix(in srgb, var(--primary-light) 62%, var(--card-bg)) 54%,
+    rgba(255, 255, 255, 0.94) 100%
+  );
+  border-bottom: 1px solid var(--primary-border);
+  box-shadow: 0 8px 24px -10px var(--primary-glow);
   backdrop-filter: blur(14px);
 }
 
 @supports not (background: color-mix(in srgb, red 50%, blue)) {
   .topbar {
-    background: var(--card-bg);
+    background: linear-gradient(135deg, var(--primary-light) 0%, #f5faf8 100%);
   }
 }
 
@@ -701,10 +715,12 @@ html[dir='ltr'] .dashboard-shell {
 .topbar-logo {
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 40px;
+  width: 42px;
+  height: 42px;
+  border: 1px solid var(--primary-border);
   border-radius: var(--radius);
-  background: var(--primary-light);
+  background: var(--card-bg);
+  box-shadow: 0 6px 14px -6px rgba(31, 111, 92, 0.25);
 }
 
 .topbar-logo .logo-mark {
@@ -715,13 +731,15 @@ html[dir='ltr'] .dashboard-shell {
 .eyebrow {
   display: block;
   font-size: var(--font-size-xs);
-  color: var(--text-muted);
+  font-weight: 600;
+  color: var(--primary);
 }
 
 h1 {
   margin: 0;
-  color: var(--primary);
+  color: var(--text);
   font-size: var(--font-size-title);
+  font-weight: 700;
 }
 
 .topbar-actions {
@@ -742,10 +760,11 @@ h1 {
   gap: 8px;
   width: min(260px, 26vw);
   padding: 8px 12px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--primary-border);
   border-radius: 999px;
-  background: var(--bg);
+  background: var(--card-bg);
   color: var(--text-muted);
+  box-shadow: 0 4px 12px -6px rgba(31, 111, 92, 0.16);
   transition:
     border-color 0.2s ease,
     box-shadow 0.2s ease;
@@ -774,7 +793,7 @@ h1 {
   padding: 2px 6px;
   border: 1px solid var(--border);
   border-radius: 6px;
-  background: var(--card-bg);
+  background: var(--bg);
   font-size: var(--font-size-xs);
 }
 
@@ -784,10 +803,11 @@ h1 {
   place-items: center;
   width: 38px;
   height: 38px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--primary-border);
   border-radius: 50%;
   background: var(--card-bg);
-  color: var(--text-muted);
+  color: var(--primary);
+  box-shadow: 0 4px 12px -6px rgba(31, 111, 92, 0.16);
   cursor: pointer;
   transition:
     background 0.2s ease,
@@ -982,10 +1002,11 @@ html[dir='ltr'] .notif-button {
   align-items: center;
   gap: 6px;
   padding: 6px 10px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--primary-border);
   border-radius: 999px;
   background: var(--card-bg);
-  color: var(--text-muted);
+  color: var(--primary);
+  box-shadow: 0 4px 12px -6px rgba(31, 111, 92, 0.14);
 }
 
 .language-switcher select {
@@ -1003,17 +1024,21 @@ html[dir='ltr'] .notif-button {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 5px 10px 5px 6px;
-  border: 1px solid var(--border);
+  padding: 5px 12px 5px 6px;
+  border: 1px solid var(--primary-border);
   border-radius: 999px;
   background: var(--card-bg);
   color: var(--text);
+  box-shadow: 0 6px 16px -6px rgba(31, 111, 92, 0.22);
   cursor: pointer;
-  transition: border-color 0.2s ease;
+  transition:
+    border-color 0.2s ease,
+    box-shadow 0.2s ease;
 }
 
 .user-menu:hover {
   border-color: var(--primary);
+  box-shadow: 0 8px 20px -6px rgba(31, 111, 92, 0.3);
 }
 
 .avatar {
@@ -1022,10 +1047,12 @@ html[dir='ltr'] .notif-button {
   width: 34px;
   height: 34px;
   overflow: hidden;
+  border: 2px solid var(--card-bg);
   border-radius: 50%;
   background: linear-gradient(135deg, var(--primary), var(--primary-hover));
   color: #fff;
   font-weight: 700;
+  box-shadow: 0 4px 10px rgba(31, 111, 92, 0.28);
 }
 
 .avatar img {
