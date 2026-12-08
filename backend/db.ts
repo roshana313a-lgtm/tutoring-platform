@@ -104,11 +104,38 @@ export function initSchema(db: Database.Database): void {
       FOREIGN KEY (instructor_id) REFERENCES users(id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS packages (
+      id TEXT PRIMARY KEY,
+      instructor_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      total_sessions INTEGER NOT NULL,
+      price INTEGER NOT NULL,
+      duration_minutes INTEGER NOT NULL,
+      day_of_week TEXT NOT NULL,
+      start_time TEXT NOT NULL,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (instructor_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS enrollments (
+      id TEXT PRIMARY KEY,
+      student_id TEXT NOT NULL,
+      package_id TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'active',
+      amount_paid INTEGER NOT NULL DEFAULT 0,
+      payment_reference TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (student_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (package_id) REFERENCES packages(id) ON DELETE CASCADE
+    );
+
     CREATE TABLE IF NOT EXISTS bookings (
       id TEXT PRIMARY KEY,
       student_id TEXT NOT NULL,
       instructor_id TEXT NOT NULL,
       slot_id TEXT NOT NULL,
+      enrollment_id TEXT,
       start_at TEXT NOT NULL,
       end_at TEXT NOT NULL,
       is_trial INTEGER NOT NULL DEFAULT 0,
@@ -122,7 +149,8 @@ export function initSchema(db: Database.Database): void {
       materials_json TEXT NOT NULL DEFAULT '[]',
       created_at TEXT NOT NULL,
       FOREIGN KEY (student_id) REFERENCES users(id) ON DELETE CASCADE,
-      FOREIGN KEY (instructor_id) REFERENCES users(id) ON DELETE CASCADE
+      FOREIGN KEY (instructor_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (enrollment_id) REFERENCES enrollments(id) ON DELETE SET NULL
     );
 
     CREATE TABLE IF NOT EXISTS classes (
@@ -130,6 +158,7 @@ export function initSchema(db: Database.Database): void {
       booking_id TEXT NOT NULL UNIQUE,
       student_id TEXT NOT NULL,
       instructor_id TEXT NOT NULL,
+      enrollment_id TEXT,
       start_at TEXT NOT NULL,
       end_at TEXT NOT NULL,
       session_status TEXT NOT NULL,
@@ -139,7 +168,8 @@ export function initSchema(db: Database.Database): void {
       created_at TEXT NOT NULL,
       FOREIGN KEY (booking_id) REFERENCES bookings(id) ON DELETE CASCADE,
       FOREIGN KEY (student_id) REFERENCES users(id) ON DELETE CASCADE,
-      FOREIGN KEY (instructor_id) REFERENCES users(id) ON DELETE CASCADE
+      FOREIGN KEY (instructor_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY (enrollment_id) REFERENCES enrollments(id) ON DELETE SET NULL
     );
 
     CREATE TABLE IF NOT EXISTS booking_history (
@@ -343,12 +373,30 @@ export function initSchema(db: Database.Database): void {
     CREATE INDEX IF NOT EXISTS idx_user_roles_user ON user_roles(user_id);
     CREATE INDEX IF NOT EXISTS idx_user_roles_role ON user_roles(role_id);
     CREATE INDEX IF NOT EXISTS idx_slots_instructor ON availability_slots(instructor_id);
+    CREATE INDEX IF NOT EXISTS idx_packages_instructor ON packages(instructor_id);
+    CREATE INDEX IF NOT EXISTS idx_enrollments_student ON enrollments(student_id);
+    CREATE INDEX IF NOT EXISTS idx_enrollments_package ON enrollments(package_id);
     CREATE INDEX IF NOT EXISTS idx_bookings_student ON bookings(student_id);
     CREATE INDEX IF NOT EXISTS idx_bookings_instructor ON bookings(instructor_id);
     CREATE INDEX IF NOT EXISTS idx_homework_student ON homework(student_id);
     CREATE INDEX IF NOT EXISTS idx_homework_instructor ON homework(instructor_id);
     CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id);
     CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at);
+  `)
+
+  const ensureColumn = (tableName: 'bookings' | 'classes', columnName: string, ddl: string) => {
+    const cols = db.prepare(`PRAGMA table_info(${tableName})`).all() as Array<{ name: string }>
+    if (!cols.some((c) => c.name === columnName)) {
+      db.exec(`ALTER TABLE ${tableName} ADD COLUMN ${ddl}`)
+    }
+  }
+
+  ensureColumn('bookings', 'enrollment_id', 'enrollment_id TEXT REFERENCES enrollments(id) ON DELETE SET NULL')
+  ensureColumn('classes', 'enrollment_id', 'enrollment_id TEXT REFERENCES enrollments(id) ON DELETE SET NULL')
+
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_bookings_enrollment ON bookings(enrollment_id);
+    CREATE INDEX IF NOT EXISTS idx_classes_enrollment ON classes(enrollment_id);
   `)
 }
 

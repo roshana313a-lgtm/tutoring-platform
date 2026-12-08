@@ -33,6 +33,7 @@
     "myProgress": "پیشرفت من",
     "myProfile": "پروفایل من",
     "students": "دانشجویان من",
+    "managePackages": "مدیریت ترم‌ها",
     "submitHomework": "ارسال تکلیف",
     "evaluations": "ارزیابی‌ها",
     "manageInstructors": "مدیریت مدرسان",
@@ -50,6 +51,7 @@
       "homework": "تکالیف من",
       "progress": "پیشرفت من",
       "students": "دانشجویان من",
+      "instructorPackages": "مدیریت ترم‌ها",
       "homeworkNew": "ارسال تکلیف",
       "evaluations": "ارزیابی‌ها",
       "manageInstructors": "مدیریت مدرسان",
@@ -721,6 +723,49 @@
       "reviewsTitle": "نظرات زبان‌آموزان",
       "reviewsEmpty": "هنوز نظری برای این مدرس ثبت نشده است."
     },
+    "packages": {
+      "sectionTitle": "بسته‌های ترمی و دوره‌های منظم",
+      "sectionSubtitle": "با یک بار ثبت‌نام در ترم، تمام جلسات هفتگی شما به صورت خودکار در تقویم کلاس‌ها زمان‌بندی می‌شوند.",
+      "empty": "این مدرس هنوز بسته ترمی فعالی تعریف نکرده است.",
+      "sessionsCount": "{count} جلسه",
+      "durationMinutes": "{minutes} دقیقه",
+      "weeklySchedule": "هر هفته {day} ساعت {time}",
+      "enrolledStudents": "{count} زبان‌آموز ثبت‌نام‌شده",
+      "enrollBtn": "ثبت‌نام در ترم",
+      "enrolledBtn": "ثبت‌نام شده",
+      "termBadge": "ترم: {title}",
+      "days": {
+        "Saturday": "شنبه",
+        "Sunday": "یکشنبه",
+        "Monday": "دوشنبه",
+        "Tuesday": "سه‌شنبه",
+        "Wednesday": "چهارشنبه",
+        "Thursday": "پنج‌شنبه",
+        "Friday": "جمعه"
+      },
+      "modal": {
+        "title": "تأیید و پرداخت ثبت‌نام ترم",
+        "subtitle": "پس از پرداخت موفق، تمام جلسات هفتگی به صورت خودکار در بخش «کلاس‌های من» ایجاد می‌شوند.",
+        "packageTitle": "عنوان ترم",
+        "instructorName": "مدرس",
+        "totalSessions": "تعداد جلسات",
+        "duration": "مدت هر جلسه",
+        "schedule": "برنامه هفتگی",
+        "totalPrice": "مبلغ قابل پرداخت",
+        "paymentMethod": "روش پرداخت",
+        "gatewayOnline": "درگاه پرداخت آنلاین (شبیه‌سازی‌شده)",
+        "walletCredit": "کیف پول اعتباری مؤسسه",
+        "noteLabel": "هدف یا یادداشت آموزشی (اختیاری)",
+        "notePlaceholder": "سطح فعلی یا هدف خود از این ترم را بنویسید…",
+        "confirmPay": "پرداخت و ثبت‌نام نهایی",
+        "processing": "در حال پردازش پرداخت و زمان‌بندی جلسات…",
+        "successTitle": "ثبت‌نام شما با موفقیت انجام شد!",
+        "successSubtitle": "{count} جلسه هفتگی در تقویم کلاس‌های شما ثبت شد. شماره پیگیری: {ref}",
+        "goToClasses": "مشاهده جلسات در کلاس‌های من",
+        "conflictError": "این ترم با یکی از کلاس‌ها یا زمان‌های رزروشده تداخل دارد.",
+        "alreadyEnrolledError": "شما هم‌اکنون در این ترم ثبت‌نام کرده‌اید."
+      }
+    },
     "classes": {
       "eyebrow": "برنامه کلاسی",
       "title": "کلاس‌های من",
@@ -1211,6 +1256,32 @@
         "moderationSent": "درخواست بازبینی نظر برای مدیر ارسال شد.",
         "exported": "فایل CSV سوابق آموزشی دانلود شد."
       }
+    },
+    "packages": {
+      "eyebrow": "برنامه‌ریزی ترمی",
+      "title": "مدیریت ترم‌ها و دوره‌های آموزشی",
+      "subtitle": "بسته‌های ترمی هفتگی بسازید تا زبان‌آموزان با یک ثبت‌نام، کل جلسات دوره را رزرو کنند.",
+      "formTitle": "تعریف ترم آموزشی جدید",
+      "titleLabel": "عنوان ترم",
+      "titlePlaceholder": "مثلاً: ترم تابستان — آمادگی آیلتس",
+      "totalSessionsLabel": "تعداد کل جلسات",
+      "priceLabel": "شهریه کل ترم (تومان)",
+      "durationLabel": "مدت هر جلسه (دقیقه)",
+      "dayOfWeekLabel": "روز برگزاری هفتگی",
+      "startTimeLabel": "ساعت شروع",
+      "createBtn": "ایجاد بسته ترمی",
+      "creatingBtn": "در حال ثبت ترم…",
+      "activeTermsTitle": "ترم‌های فعال من",
+      "activeTermsEmpty": "هنوز هیچ بسته ترمی تعریف نکرده‌اید.",
+      "enrolledListTitle": "زبان‌آموزان ثبت‌نام‌شده در ترم‌ها",
+      "enrolledListEmpty": "هنوز هیچ زبان‌آموزی در ترم‌های شما ثبت‌نام نکرده است.",
+      "sessionsUnit": "جلسه",
+      "minutesUnit": "دقیقه",
+      "studentsUnit": "ثبت‌نام",
+      "statusActive": "فعال",
+      "paidStatus": "پرداخت موفق",
+      "validationError": "لطفاً عنوان ترم، تعداد جلسات، مدت جلسه، روز و ساعت معتبر وارد کنید.",
+      "createdSuccess": "بسته ترمی جدید با موفقیت ایجاد شد و برای زبان‌آموزان قابل مشاهده است."
     }
   }
 }

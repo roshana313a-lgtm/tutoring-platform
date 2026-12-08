@@ -12,6 +12,7 @@ const ClassesRouteView = () => import('../features/dashboard/pages/ClassesRouteV
 const StudentHomeworkPage = () => import('../features/student/pages/StudentHomeworkPage.vue')
 const StudentProgressPage = () => import('../features/student/pages/StudentProgressPage.vue')
 const InstructorStudentsPage = () => import('../features/instructor/pages/InstructorStudentsPage.vue')
+const InstructorPackagesPage = () => import('../features/instructor/pages/InstructorPackagesPage.vue')
 const InstructorHomeworkPage = () => import('../features/instructor/pages/InstructorHomeworkPage.vue')
 const InstructorEvaluationsPage = () =>
   import('../features/instructor/pages/InstructorEvaluationsPage.vue')
@@ -136,6 +137,16 @@ export const routes: RouteRecordRaw[] = [
       {
         path: 'instructor/classes',
         redirect: { name: 'dashboard-classes' },
+      },
+      {
+        path: 'instructor/packages',
+        name: 'dashboard-instructor-packages',
+        component: InstructorPackagesPage,
+        meta: {
+          title: 'nav.titles.instructorPackages',
+          roles: ['instructor'],
+          permission: 'instructor:packages',
+        },
       },
       {
         path: 'classes',

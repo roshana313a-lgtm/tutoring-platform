@@ -33,6 +33,7 @@
     "myProgress": "My progress",
     "myProfile": "My profile",
     "students": "My students",
+    "managePackages": "Term packages",
     "submitHomework": "Submit homework",
     "evaluations": "Evaluations",
     "manageInstructors": "Manage instructors",
@@ -50,6 +51,7 @@
       "homework": "My homework",
       "progress": "My progress",
       "students": "My students",
+      "instructorPackages": "Term packages",
       "homeworkNew": "Submit homework",
       "evaluations": "Evaluations",
       "manageInstructors": "Manage instructors",
@@ -721,6 +723,49 @@
       "reviewsTitle": "Student reviews",
       "reviewsEmpty": "No reviews have been posted for this instructor yet."
     },
+    "packages": {
+      "sectionTitle": "Term packages & structured courses",
+      "sectionSubtitle": "Enroll once to automatically schedule every weekly class session on your calendar.",
+      "empty": "This instructor has not published any active term packages yet.",
+      "sessionsCount": "{count} sessions",
+      "durationMinutes": "{minutes} min",
+      "weeklySchedule": "Every {day} at {time}",
+      "enrolledStudents": "{count} enrolled",
+      "enrollBtn": "Enroll in term",
+      "enrolledBtn": "Enrolled",
+      "termBadge": "Term: {title}",
+      "days": {
+        "Saturday": "Saturday",
+        "Sunday": "Sunday",
+        "Monday": "Monday",
+        "Tuesday": "Tuesday",
+        "Wednesday": "Wednesday",
+        "Thursday": "Thursday",
+        "Friday": "Friday"
+      },
+      "modal": {
+        "title": "Confirm term enrollment & payment",
+        "subtitle": "After payment confirmation, all weekly classes will automatically appear in My classes.",
+        "packageTitle": "Term title",
+        "instructorName": "Instructor",
+        "totalSessions": "Total sessions",
+        "duration": "Session duration",
+        "schedule": "Weekly schedule",
+        "totalPrice": "Total amount",
+        "paymentMethod": "Payment method",
+        "gatewayOnline": "Online payment gateway (simulated)",
+        "walletCredit": "Institute wallet credit",
+        "noteLabel": "Learning goal or note (optional)",
+        "notePlaceholder": "Share your current level or objectives for this term…",
+        "confirmPay": "Pay & complete enrollment",
+        "processing": "Processing payment & scheduling sessions…",
+        "successTitle": "Enrollment completed successfully!",
+        "successSubtitle": "{count} weekly sessions were added to your schedule. Reference: {ref}",
+        "goToClasses": "View sessions in My classes",
+        "conflictError": "This term conflicts with an existing booking or unavailable time slot.",
+        "alreadyEnrolledError": "You are already enrolled in this term package."
+      }
+    },
     "classes": {
       "eyebrow": "Schedule",
       "title": "My classes",
@@ -1211,6 +1256,32 @@
         "moderationSent": "Moderation request submitted to admin.",
         "exported": "Academic records CSV downloaded."
       }
+    },
+    "packages": {
+      "eyebrow": "Term planning",
+      "title": "Term packages & courses",
+      "subtitle": "Create weekly term packages so students can enroll once and book the entire course.",
+      "formTitle": "Create new term package",
+      "titleLabel": "Term title",
+      "titlePlaceholder": "e.g. Summer Term — IELTS Prep",
+      "totalSessionsLabel": "Total sessions",
+      "priceLabel": "Total term price (Toman)",
+      "durationLabel": "Session duration (minutes)",
+      "dayOfWeekLabel": "Weekly day",
+      "startTimeLabel": "Start time",
+      "createBtn": "Create term package",
+      "creatingBtn": "Creating package…",
+      "activeTermsTitle": "My active term packages",
+      "activeTermsEmpty": "You have not created any term packages yet.",
+      "enrolledListTitle": "Enrolled students",
+      "enrolledListEmpty": "No students have enrolled in your term packages yet.",
+      "sessionsUnit": "sessions",
+      "minutesUnit": "min",
+      "studentsUnit": "enrolled",
+      "statusActive": "Active",
+      "paidStatus": "Paid",
+      "validationError": "Please enter a valid title, session count, duration, day, and start time.",
+      "createdSuccess": "Term package created and published for students."
     }
   }
 }

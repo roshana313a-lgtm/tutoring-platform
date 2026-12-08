@@ -16,6 +16,8 @@ export interface InstructorBooking {
   student_id: string
   instructor_id: string
   slot_id: string
+  enrollment_id?: string | null
+  package_title?: string | null
   start_at: string
   end_at: string
   is_trial: boolean

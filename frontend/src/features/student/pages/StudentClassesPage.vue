@@ -423,6 +423,9 @@ onBeforeUnmount(() => {
               <span v-if="booking.is_trial" class="trial-pill">
                 {{ t('student.dashboard.trialTag') }}
               </span>
+              <span v-if="booking.package_title" class="term-pill" data-test="term-badge">
+                {{ t('student.packages.termBadge', { title: booking.package_title }) }}
+              </span>
             </div>
 
             <div class="booking-meta">
@@ -1015,6 +1018,16 @@ onBeforeUnmount(() => {
 .trial-pill {
   background: #fef3c7;
   color: #92400e;
+}
+
+.term-pill {
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--primary-light);
+  color: var(--primary);
+  border: 1px solid rgba(31, 111, 92, 0.25);
+  font-size: 11px;
+  font-weight: 700;
 }
 
 .booking-meta {

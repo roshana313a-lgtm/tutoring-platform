@@ -15,6 +15,7 @@ import {
   countActiveAdminsExcluding,
   countUnreadNotifications,
   createNotification,
+  createPackage,
   createRole,
   createUser,
   deleteHomeworkTemplate,
@@ -23,9 +24,11 @@ import {
   deleteTimeOff,
   deleteUnbookedOverlappingSlots,
   deleteWeakArea,
+  enrollStudentInPackageAtomic,
   getBookingById,
   getBookingHistory,
   getComplaintById,
+  getEnrollmentById,
   getHomeworkById,
   getHomeworkTemplateById,
   getInstructorRatingStats,
@@ -35,6 +38,7 @@ import {
   getMaskedSmtpConfig,
   getNotificationById,
   getNotificationTemplate,
+  getPackageById,
   getPaymentSettings,
   getPlatformSettings,
   getPolicyRetentionSettings,
@@ -67,6 +71,7 @@ import {
   listAuditEvents,
   listBookings,
   listComplaints,
+  listEnrollments,
   listEvaluations,
   listFavoriteIds,
   listHomework,
@@ -76,6 +81,7 @@ import {
   listModerationRequests,
   listNotifications,
   listNotificationTemplates,
+  listPackages,
   listPermissions,
   listReviews,
   listRoles,
@@ -112,6 +118,7 @@ import {
   type EvaluationRecord,
   type HomeworkRecord,
   type HomeworkTemplate,
+  type PackageRecord,
   type ReviewModerationRequest,
   type ReviewRecord,
   type TaxonomyItem,
@@ -120,6 +127,7 @@ import {
   type UserRole,
   type WeakAreaRecord,
 } from './server/store.js'
+import { generateTermClassDates, normalizeDayOfWeek } from './shared/termSchedule.js'
 
 seedDatabase()
 
@@ -507,12 +515,33 @@ const upload = multer({
   limits: { fileSize: MAX_RESUME_BYTES + 1 },
 })
 
+function enrichPackage(pkg: PackageRecord) {
+  const instructor = getUserById(pkg.instructor_id)
+  const enrollments = listEnrollments({ packageId: pkg.id }).filter((e) => e.status === 'active')
+  return {
+    ...pkg,
+    instructor_name: instructor?.full_name.trim() || instructor?.email.split('@')[0] || 'مدرس',
+    instructor_avatar_url: instructor?.avatar_url ?? '',
+    instructor_languages: instructor?.teaching_languages ?? [],
+    enrolled_count: enrollments.length,
+  }
+}
+
 function enrichBooking(booking: BookingRecord) {
   const instructor = getUserById(booking.instructor_id)
   const student = getUserById(booking.student_id)
   const review = getReviewByBookingId(booking.id)
+  let packageTitle: string | null = null
+  if (booking.enrollment_id) {
+    const enrollment = getEnrollmentById(booking.enrollment_id)
+    if (enrollment) {
+      packageTitle = getPackageById(enrollment.package_id)?.title ?? null
+    }
+  }
   return {
     ...booking,
+    enrollment_id: booking.enrollment_id ?? null,
+    package_title: packageTitle,
     instructor_name: instructor?.full_name.trim() || instructor?.email.split('@')[0] || 'مدرس',
     instructor_avatar_url: instructor?.avatar_url ?? '',
     instructor_languages: instructor?.teaching_languages ?? [],
@@ -1167,6 +1196,7 @@ app.get(
     const studentFavs = new Set(listFavoriteIds(req.currentUser!.id))
     const slots = getInstructorSlots(instructor.id)
     const reviews = listReviews({ instructorId: instructor.id, moderationStatus: 'published' })
+    const packages = listPackages({ instructorId: instructor.id, onlyActive: true }).map(enrichPackage)
 
     res.json({
       id: instructor.id,
@@ -1182,10 +1212,231 @@ app.get(
       education_level: instructor.education_level,
       is_favorite: studentFavs.has(instructor.id),
       availability_slots: slots,
+      packages,
       reviews,
     })
   },
 )
+
+// ==================== Term Packages & Enrollments ====================
+
+const packageCreateSchema = z.object({
+  title: z.string().trim().min(3).max(160),
+  total_sessions: z.number().int().min(1).max(52),
+  price: z.number().int().min(0).max(500_000_000),
+  duration_minutes: z.number().int().min(15).max(240),
+  day_of_week: z
+    .string()
+    .trim()
+    .refine(
+      (v) => {
+        try {
+          normalizeDayOfWeek(v)
+          return true
+        } catch {
+          return false
+        }
+      },
+      { message: 'Invalid day_of_week' },
+    ),
+  start_time: z.string().trim().regex(/^([01]\d|2[0-3]):([0-5]\d)$/, 'Expected HH:MM time'),
+})
+
+const packageEnrollSchema = z.object({
+  payment_method: z.enum(['online_gateway', 'wallet_credit']).optional().default('online_gateway'),
+  note: z.string().trim().max(400).optional().default(''),
+})
+
+app.get('/api/v1/packages', (req, res) => {
+  const instructorId =
+    typeof req.query.instructor_id === 'string' && req.query.instructor_id.trim()
+      ? req.query.instructor_id.trim()
+      : undefined
+  const packages = listPackages({ instructorId, onlyActive: true })
+    .filter((pkg) => {
+      const instructor = getUserById(pkg.instructor_id)
+      return Boolean(
+        instructor && instructor.roles.includes('instructor') && instructor.is_approved && instructor.is_active,
+      )
+    })
+    .map((pkg) => ({
+      ...enrichPackage(pkg),
+      preview_dates: generateTermClassDates({
+        day_of_week: pkg.day_of_week,
+        start_time: pkg.start_time,
+        total_sessions: pkg.total_sessions,
+        duration_minutes: pkg.duration_minutes,
+      }),
+    }))
+  res.json(packages)
+})
+
+app.post('/api/v1/packages', checkPermission('instructor:packages'), (req: AuthedRequest, res) => {
+  const currentUser = req.currentUser!
+  if (!currentUser.roles.includes('instructor')) {
+    sendError(res, 403, 'FORBIDDEN', 'Only instructors can create term packages')
+    return
+  }
+  const parsed = packageCreateSchema.safeParse(req.body)
+  if (!parsed.success) {
+    sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+    return
+  }
+
+  const pkg = createPackage({
+    instructor_id: currentUser.id,
+    title: parsed.data.title,
+    total_sessions: parsed.data.total_sessions,
+    price: parsed.data.price,
+    duration_minutes: parsed.data.duration_minutes,
+    day_of_week: parsed.data.day_of_week,
+    start_time: parsed.data.start_time,
+  })
+
+  recordAuditEvent({
+    actor: currentUser,
+    action: 'package.created',
+    entity_type: 'package',
+    entity_id: pkg.id,
+    after: {
+      title: pkg.title,
+      total_sessions: pkg.total_sessions,
+      price: pkg.price,
+      day_of_week: pkg.day_of_week,
+      start_time: pkg.start_time,
+    },
+  })
+
+  res.status(201).json(enrichPackage(pkg))
+})
+
+app.get('/api/v1/instructor/packages', checkPermission('instructor:packages'), (req: AuthedRequest, res) => {
+  const currentUser = req.currentUser!
+  if (!currentUser.roles.includes('instructor')) {
+    sendError(res, 403, 'FORBIDDEN', 'Only instructors can view their term packages')
+    return
+  }
+  const packages = listPackages({ instructorId: currentUser.id }).map(enrichPackage)
+  const enrollments = listEnrollments({ instructorId: currentUser.id }).map((e) => {
+    const student = getUserById(e.student_id)
+    const pkg = getPackageById(e.package_id)
+    return {
+      ...e,
+      package_title: pkg?.title ?? '',
+      total_sessions: pkg?.total_sessions ?? 0,
+      day_of_week: pkg?.day_of_week ?? '',
+      start_time: pkg?.start_time ?? '',
+      student_name: student?.full_name.trim() || student?.email.split('@')[0] || 'زبان‌آموز',
+      student_email: student?.email ?? '',
+    }
+  })
+  res.json({ packages, enrollments })
+})
+
+app.post(
+  '/api/v1/packages/:id/enroll',
+  checkPermission('student:enrollments'),
+  (req: AuthedRequest, res) => {
+    const student = req.currentUser!
+    if (!student.roles.includes('student')) {
+      sendError(res, 403, 'FORBIDDEN', 'Only students can enroll in term packages')
+      return
+    }
+    const parsed = packageEnrollSchema.safeParse(req.body ?? {})
+    if (!parsed.success) {
+      sendError(res, 422, 'VALIDATION_ERROR', 'Validation failed', parsed.error.issues)
+      return
+    }
+
+    const pkg = getPackageById(String(req.params.id))
+    if (!pkg || !pkg.is_active) {
+      sendError(res, 404, 'PACKAGE_NOT_FOUND', 'Term package not found')
+      return
+    }
+
+    const instructor = getUserById(pkg.instructor_id)
+    if (
+      !instructor ||
+      !instructor.roles.includes('instructor') ||
+      !instructor.is_approved ||
+      !instructor.is_active
+    ) {
+      sendError(res, 404, 'NOT_FOUND', 'Instructor not found or unavailable')
+      return
+    }
+
+    const outcome = enrollStudentInPackageAtomic({
+      student,
+      pkg,
+      instructor,
+      paymentMethod: parsed.data.payment_method,
+      note: parsed.data.note,
+    })
+
+    if (!outcome.ok) {
+      const failed = outcome as Extract<typeof outcome, { ok: false }>
+      sendError(res, failed.status, failed.code, failed.message, {
+        conflicts: failed.conflicts ?? [],
+      })
+      return
+    }
+
+    createNotification({
+      user_id: student.id,
+      title: 'ثبت‌نام در ترم با موفقیت انجام شد',
+      message: `${pkg.total_sessions} جلسه هفتگی برای «${pkg.title}» در تقویم کلاس‌های شما ثبت شد.`,
+      type: 'booking',
+      link: '/dashboard/classes',
+    })
+
+    createNotification({
+      user_id: instructor.id,
+      title: 'ثبت‌نام زبان‌آموز جدید در ترم',
+      message: `${student.full_name || student.email.split('@')[0]} در بسته ترمی «${pkg.title}» ثبت‌نام کرد.`,
+      type: 'booking',
+      link: '/dashboard/instructor/packages',
+    })
+
+    recordAuditEvent({
+      actor: student,
+      action: 'package.enrolled',
+      entity_type: 'enrollment',
+      entity_id: outcome.enrollment.id,
+      after: {
+        package_id: pkg.id,
+        total_sessions: pkg.total_sessions,
+        amount_paid: outcome.enrollment.amount_paid,
+        payment_reference: outcome.enrollment.payment_reference,
+      },
+    })
+
+    res.status(201).json({
+      enrollment: outcome.enrollment,
+      package: enrichPackage(pkg),
+      classes: outcome.bookings.map(enrichBooking),
+      payment: {
+        status: 'paid',
+        method: parsed.data.payment_method,
+        amount: outcome.enrollment.amount_paid,
+        reference: outcome.enrollment.payment_reference,
+      },
+    })
+  },
+)
+
+app.get('/api/v1/student/enrollments', checkPermission('student:enrollments'), (req: AuthedRequest, res) => {
+  const student = req.currentUser!
+  const enrollments = listEnrollments({ studentId: student.id }).map((e) => {
+    const pkg = getPackageById(e.package_id)
+    const instructor = pkg ? getUserById(pkg.instructor_id) : null
+    return {
+      ...e,
+      package: pkg ? enrichPackage(pkg) : null,
+      instructor_name: instructor?.full_name.trim() || instructor?.email.split('@')[0] || 'مدرس',
+    }
+  })
+  res.json(enrollments)
+})
 
 // Student Favorites
 app.get('/api/v1/student/favorites', checkPermission('student:favorites'), (req: AuthedRequest, res) => {

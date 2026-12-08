@@ -13,6 +13,7 @@ import {
   ClipboardList,
   Globe,
   GraduationCap,
+  Layers,
   LayoutDashboard,
   LifeBuoy,
   LogOut,
@@ -68,6 +69,7 @@ const studentMenu: MenuItem[] = [
 
 const instructorMenu: MenuItem[] = [
   { labelKey: 'nav.myClasses', to: { name: 'dashboard-classes' }, icon: CalendarDays },
+  { labelKey: 'nav.managePackages', to: { name: 'dashboard-instructor-packages' }, icon: Layers, permission: 'instructor:packages' },
   { labelKey: 'nav.students', to: { name: 'dashboard-students' }, icon: Users },
   { labelKey: 'nav.submitHomework', to: { name: 'dashboard-homework-new' }, icon: ClipboardList },
   { labelKey: 'nav.evaluations', to: { name: 'dashboard-evaluations' }, icon: ClipboardCheck },

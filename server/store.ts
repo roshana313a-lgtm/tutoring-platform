@@ -1,6 +1,15 @@
 import crypto from 'node:crypto'
 import bcrypt from 'bcryptjs'
 import { getDb } from '../backend/db.js'
+import {
+  findScheduleConflicts,
+  generateTermClassDates,
+  normalizeDayOfWeek,
+  parseStartTime,
+  type DayOfWeek,
+  type ScheduleConflict,
+  type ScheduleInterval,
+} from '../shared/termSchedule.js'
 
 export type CoreUserRole = 'student' | 'instructor' | 'admin'
 export type UserRole = CoreUserRole | (string & {})
@@ -275,11 +284,37 @@ export interface NotificationTemplate {
   body_fa: string
 }
 
+export type EnrollmentStatus = 'active' | 'completed' | 'cancelled'
+
+export interface PackageRecord {
+  id: string
+  instructor_id: string
+  title: string
+  total_sessions: number
+  price: number
+  duration_minutes: number
+  day_of_week: DayOfWeek
+  start_time: string
+  is_active: boolean
+  created_at: string
+}
+
+export interface EnrollmentRecord {
+  id: string
+  student_id: string
+  package_id: string
+  status: EnrollmentStatus
+  amount_paid: number
+  payment_reference: string
+  created_at: string
+}
+
 export interface BookingRecord {
   id: string
   student_id: string
   instructor_id: string
   slot_id: string
+  enrollment_id?: string | null
   start_at: string
   end_at: string
   is_trial: boolean
@@ -1062,6 +1097,7 @@ interface RawBookingRow {
   student_id: string
   instructor_id: string
   slot_id: string
+  enrollment_id: string | null
   start_at: string
   end_at: string
   is_trial: number
@@ -1082,6 +1118,7 @@ function hydrateBooking(row: RawBookingRow): BookingRecord {
     student_id: row.student_id,
     instructor_id: row.instructor_id,
     slot_id: row.slot_id,
+    enrollment_id: row.enrollment_id ?? null,
     start_at: row.start_at,
     end_at: row.end_at,
     is_trial: Boolean(row.is_trial),
@@ -1137,18 +1174,20 @@ export function hasStudentBookingConflict(studentId: string, startAt: string): b
 export function insertBooking(booking: BookingRecord): void {
   const db = getDb()
   const materialsJson = JSON.stringify(booking.materials)
+  const enrollmentId = booking.enrollment_id ?? null
   const tx = db.transaction(() => {
     db.prepare(
       `INSERT INTO bookings (
-        id, student_id, instructor_id, slot_id, start_at, end_at, is_trial, note,
+        id, student_id, instructor_id, slot_id, enrollment_id, start_at, end_at, is_trial, note,
         status, session_status, attendance, attendance_dispute_reason, join_url,
         recording_url, materials_json, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       booking.id,
       booking.student_id,
       booking.instructor_id,
       booking.slot_id,
+      enrollmentId,
       booking.start_at,
       booking.end_at,
       booking.is_trial ? 1 : 0,
@@ -1165,14 +1204,15 @@ export function insertBooking(booking: BookingRecord): void {
 
     db.prepare(
       `INSERT INTO classes (
-        id, booking_id, student_id, instructor_id, start_at, end_at, session_status,
+        id, booking_id, student_id, instructor_id, enrollment_id, start_at, end_at, session_status,
         join_url, recording_url, materials_json, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       crypto.randomUUID(),
       booking.id,
       booking.student_id,
       booking.instructor_id,
+      enrollmentId,
       booking.start_at,
       booking.end_at,
       booking.session_status,
@@ -2334,3 +2374,383 @@ export function seedStarterLearningDataForStudent(studentId: string): void {
     created_at: isoHoursFromNow(-46),
   })
 }
+
+// ==================== Term Packages & Enrollments ====================
+
+interface RawPackageRow {
+  id: string
+  instructor_id: string
+  title: string
+  total_sessions: number
+  price: number
+  duration_minutes: number
+  day_of_week: string
+  start_time: string
+  is_active: number
+  created_at: string
+}
+
+function hydratePackage(row: RawPackageRow): PackageRecord {
+  return {
+    id: row.id,
+    instructor_id: row.instructor_id,
+    title: row.title,
+    total_sessions: row.total_sessions,
+    price: row.price,
+    duration_minutes: row.duration_minutes,
+    day_of_week: normalizeDayOfWeek(row.day_of_week),
+    start_time: row.start_time,
+    is_active: Boolean(row.is_active),
+    created_at: row.created_at,
+  }
+}
+
+export function createPackage(params: {
+  id?: string
+  instructor_id: string
+  title: string
+  total_sessions: number
+  price: number
+  duration_minutes: number
+  day_of_week: string
+  start_time: string
+  is_active?: boolean
+  created_at?: string
+}): PackageRecord {
+  const normalizedDay = normalizeDayOfWeek(params.day_of_week)
+  parseStartTime(params.start_time)
+
+  const pkg: PackageRecord = {
+    id: params.id ?? crypto.randomUUID(),
+    instructor_id: params.instructor_id,
+    title: params.title.trim(),
+    total_sessions: Math.trunc(params.total_sessions),
+    price: Math.trunc(params.price),
+    duration_minutes: Math.trunc(params.duration_minutes),
+    day_of_week: normalizedDay,
+    start_time: params.start_time.trim(),
+    is_active: params.is_active ?? true,
+    created_at: params.created_at ?? new Date().toISOString(),
+  }
+
+  getDb()
+    .prepare(
+      `INSERT INTO packages (
+        id, instructor_id, title, total_sessions, price, duration_minutes,
+        day_of_week, start_time, is_active, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      pkg.id,
+      pkg.instructor_id,
+      pkg.title,
+      pkg.total_sessions,
+      pkg.price,
+      pkg.duration_minutes,
+      pkg.day_of_week,
+      pkg.start_time,
+      pkg.is_active ? 1 : 0,
+      pkg.created_at,
+    )
+
+  return pkg
+}
+
+export function listPackages(filter?: {
+  instructorId?: string
+  onlyActive?: boolean
+}): PackageRecord[] {
+  const db = getDb()
+  const clauses: string[] = []
+  const args: Array<string | number> = []
+  if (filter?.instructorId) {
+    clauses.push('instructor_id = ?')
+    args.push(filter.instructorId)
+  }
+  if (filter?.onlyActive) {
+    clauses.push('is_active = 1')
+  }
+  const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : ''
+  const rows = db
+    .prepare(`SELECT * FROM packages ${whereSql} ORDER BY created_at DESC`)
+    .all(...args) as RawPackageRow[]
+  return rows.map(hydratePackage)
+}
+
+export function getPackageById(packageId: string): PackageRecord | null {
+  const row = getDb()
+    .prepare('SELECT * FROM packages WHERE id = ?')
+    .get(packageId) as RawPackageRow | undefined
+  return row ? hydratePackage(row) : null
+}
+
+export function listEnrollments(filter?: {
+  studentId?: string
+  instructorId?: string
+  packageId?: string
+}): EnrollmentRecord[] {
+  const db = getDb()
+  if (filter?.instructorId) {
+    return db
+      .prepare(
+        `SELECT e.*
+         FROM enrollments e
+         JOIN packages p ON p.id = e.package_id
+         WHERE p.instructor_id = ?
+         ORDER BY e.created_at DESC`,
+      )
+      .all(filter.instructorId) as EnrollmentRecord[]
+  }
+  if (filter?.studentId && filter?.packageId) {
+    return db
+      .prepare('SELECT * FROM enrollments WHERE student_id = ? AND package_id = ? ORDER BY created_at DESC')
+      .all(filter.studentId, filter.packageId) as EnrollmentRecord[]
+  }
+  if (filter?.studentId) {
+    return db
+      .prepare('SELECT * FROM enrollments WHERE student_id = ? ORDER BY created_at DESC')
+      .all(filter.studentId) as EnrollmentRecord[]
+  }
+  if (filter?.packageId) {
+    return db
+      .prepare('SELECT * FROM enrollments WHERE package_id = ? ORDER BY created_at DESC')
+      .all(filter.packageId) as EnrollmentRecord[]
+  }
+  return db.prepare('SELECT * FROM enrollments ORDER BY created_at DESC').all() as EnrollmentRecord[]
+}
+
+export function getEnrollmentById(enrollmentId: string): EnrollmentRecord | null {
+  const row = getDb()
+    .prepare('SELECT * FROM enrollments WHERE id = ?')
+    .get(enrollmentId) as EnrollmentRecord | undefined
+  return row ?? null
+}
+
+export function getStudentActiveEnrollmentForPackage(
+  studentId: string,
+  packageId: string,
+): EnrollmentRecord | null {
+  const row = getDb()
+    .prepare("SELECT * FROM enrollments WHERE student_id = ? AND package_id = ? AND status = 'active' LIMIT 1")
+    .get(studentId, packageId) as EnrollmentRecord | undefined
+  return row ?? null
+}
+
+export function listInstructorScheduleIntervals(instructorId: string): ScheduleInterval[] {
+  const db = getDb()
+  const bookingIntervals = db
+    .prepare('SELECT id, start_at, end_at, status, session_status FROM bookings WHERE instructor_id = ?')
+    .all(instructorId) as ScheduleInterval[]
+  const timeOffIntervals = db
+    .prepare('SELECT id, start_at, end_at FROM time_off_blocks WHERE instructor_id = ?')
+    .all(instructorId) as ScheduleInterval[]
+  return [...bookingIntervals, ...timeOffIntervals]
+}
+
+export function listStudentScheduleIntervals(studentId: string): ScheduleInterval[] {
+  return getDb()
+    .prepare('SELECT id, start_at, end_at, status, session_status FROM bookings WHERE student_id = ?')
+    .all(studentId) as ScheduleInterval[]
+}
+
+export type EnrollPackageAtomicResult =
+  | {
+      ok: true
+      enrollment: EnrollmentRecord
+      bookings: BookingRecord[]
+    }
+  | {
+      ok: false
+      status: number
+      code: string
+      message: string
+      conflicts?: ScheduleConflict[]
+    }
+
+export function enrollStudentInPackageAtomic(params: {
+  student: UserRecord
+  pkg: PackageRecord
+  instructor: UserRecord
+  paymentMethod?: string
+  note?: string
+}): EnrollPackageAtomicResult {
+  const db = getDb()
+
+  const result = db.transaction((): EnrollPackageAtomicResult => {
+    const existingActive = getStudentActiveEnrollmentForPackage(params.student.id, params.pkg.id)
+    if (existingActive) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'ALREADY_ENROLLED',
+        message: 'You are already enrolled in this term package',
+      }
+    }
+
+    const candidateSessions = generateTermClassDates({
+      day_of_week: params.pkg.day_of_week,
+      start_time: params.pkg.start_time,
+      total_sessions: params.pkg.total_sessions,
+      duration_minutes: params.pkg.duration_minutes,
+    })
+
+    const instructorConflicts = findScheduleConflicts(
+      candidateSessions,
+      listInstructorScheduleIntervals(params.instructor.id),
+    )
+    if (instructorConflicts.length > 0) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'SCHEDULE_CONFLICT',
+        message: 'Instructor has a conflicting session or time-off block during one of the term dates',
+        conflicts: instructorConflicts,
+      }
+    }
+
+    const studentConflicts = findScheduleConflicts(
+      candidateSessions,
+      listStudentScheduleIntervals(params.student.id),
+    )
+    if (studentConflicts.length > 0) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'STUDENT_SCHEDULE_CONFLICT',
+        message: 'You already have another class scheduled during one of the term dates',
+        conflicts: studentConflicts,
+      }
+    }
+
+    const now = new Date().toISOString()
+    const enrollmentId = crypto.randomUUID()
+    const paymentRef = `PAY-${crypto.randomUUID().slice(0, 8).toUpperCase()}`
+    const enrollment: EnrollmentRecord = {
+      id: enrollmentId,
+      student_id: params.student.id,
+      package_id: params.pkg.id,
+      status: 'active',
+      amount_paid: params.pkg.price,
+      payment_reference: paymentRef,
+      created_at: now,
+    }
+
+    db.prepare(
+      `INSERT INTO enrollments (id, student_id, package_id, status, amount_paid, payment_reference, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      enrollment.id,
+      enrollment.student_id,
+      enrollment.package_id,
+      enrollment.status,
+      enrollment.amount_paid,
+      enrollment.payment_reference,
+      enrollment.created_at,
+    )
+
+    const primaryLanguage = params.instructor.teaching_languages[0] ?? 'زبان'
+    const createdBookings: BookingRecord[] = []
+    const insertBookingStmt = db.prepare(
+      `INSERT INTO bookings (
+        id, student_id, instructor_id, slot_id, enrollment_id, start_at, end_at, is_trial, note,
+        status, session_status, attendance, attendance_dispute_reason, join_url,
+        recording_url, materials_json, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    const insertClassStmt = db.prepare(
+      `INSERT INTO classes (
+        id, booking_id, student_id, instructor_id, enrollment_id, start_at, end_at, session_status,
+        join_url, recording_url, materials_json, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+
+    for (const session of candidateSessions) {
+      const bookingId = crypto.randomUUID()
+      const slotId = `term-${enrollment.id}-${session.session_number}`
+      const materials: ClassMaterial[] = [
+        {
+          id: crypto.randomUUID(),
+          title: `محتوای جلسه ${session.session_number} — ${params.pkg.title}`,
+          kind: 'slides',
+          summary: `سرفصل جلسه ${session.session_number} از ${params.pkg.total_sessions} (${primaryLanguage})`,
+        },
+      ]
+      const materialsJson = JSON.stringify(materials)
+      const sessionNote =
+        params.note && params.note.trim()
+          ? `${params.pkg.title} (جلسه ${session.session_number} از ${params.pkg.total_sessions}) — ${params.note.trim()}`
+          : `${params.pkg.title} — جلسه ${session.session_number} از ${params.pkg.total_sessions}`
+      const joinUrl = `https://classroom.institute.local/room/${bookingId}`
+
+      deleteUnbookedOverlappingSlots(
+        params.instructor.id,
+        Date.parse(session.start_at),
+        Date.parse(session.end_at),
+      )
+
+      insertBookingStmt.run(
+        bookingId,
+        params.student.id,
+        params.instructor.id,
+        slotId,
+        enrollment.id,
+        session.start_at,
+        session.end_at,
+        0,
+        sessionNote,
+        'confirmed',
+        'ready',
+        'pending',
+        null,
+        joinUrl,
+        null,
+        materialsJson,
+        now,
+      )
+
+      insertClassStmt.run(
+        crypto.randomUUID(),
+        bookingId,
+        params.student.id,
+        params.instructor.id,
+        enrollment.id,
+        session.start_at,
+        session.end_at,
+        'ready',
+        joinUrl,
+        null,
+        materialsJson,
+        now,
+      )
+
+      createdBookings.push({
+        id: bookingId,
+        student_id: params.student.id,
+        instructor_id: params.instructor.id,
+        slot_id: slotId,
+        enrollment_id: enrollment.id,
+        start_at: session.start_at,
+        end_at: session.end_at,
+        is_trial: false,
+        note: sessionNote,
+        status: 'confirmed',
+        session_status: 'ready',
+        attendance: 'pending',
+        attendance_dispute_reason: null,
+        join_url: joinUrl,
+        recording_url: null,
+        materials,
+        created_at: now,
+      })
+    }
+
+    return {
+      ok: true,
+      enrollment,
+      bookings: createdBookings,
+    }
+  })
+
+  return result()
+}
+

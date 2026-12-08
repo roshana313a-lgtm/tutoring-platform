@@ -9,6 +9,7 @@ import {
   DEFAULT_SMTP_SETTINGS,
   addFavorite,
   createNotification,
+  createPackage,
   createUser,
   getInstructorSlots,
   getUserByEmail,
@@ -20,6 +21,7 @@ import {
   insertReview,
   insertSlot,
   insertTaxonomy,
+  listPackages,
   listUsers,
   saveNotificationTemplate,
   savePaymentSettings,
@@ -50,6 +52,7 @@ export const PERMISSION_SEEDS: PermissionSeed[] = [
   { code: 'student:dashboard', module: 'student', label_fa: 'دسترسی به داشبورد زبان‌آموز', label_en: 'Student dashboard' },
   { code: 'student:favorites', module: 'student', label_fa: 'مدیریت مدرسان مورد علاقه', label_en: 'Manage favorite instructors' },
   { code: 'student:bookings', module: 'student', label_fa: 'رزرو، لغو و حضور در کلاس‌ها', label_en: 'Book and attend classes' },
+  { code: 'student:enrollments', module: 'student', label_fa: 'ثبت‌نام در بسته‌های ترمی مدرسان', label_en: 'Enroll in term packages' },
   { code: 'student:homework', module: 'student', label_fa: 'مشاهده و ارسال تکالیف', label_en: 'Submit homework' },
   { code: 'student:progress', module: 'student', label_fa: 'مشاهده مسیر پیشرفت و تمرین‌ها', label_en: 'View learning progress' },
   { code: 'student:messages', module: 'student', label_fa: 'گفتگو با مدرس‌های اختصاص‌یافته', label_en: 'Message assigned instructors' },
@@ -57,6 +60,7 @@ export const PERMISSION_SEEDS: PermissionSeed[] = [
   { code: 'instructor:dashboard', module: 'instructor', label_fa: 'دسترسی به داشبورد مدرس', label_en: 'Instructor dashboard' },
   { code: 'instructor:resume', module: 'instructor', label_fa: 'آپلود رزومه و سوابق تدریس', label_en: 'Upload instructor resume' },
   { code: 'instructor:slots', module: 'instructor', label_fa: 'مدیریت تقویم و مرخصی مدرس', label_en: 'Manage availability & time-off' },
+  { code: 'instructor:packages', module: 'instructor', label_fa: 'تعریف و مدیریت ترم‌های آموزشی', label_en: 'Create & manage term packages' },
   { code: 'instructor:bookings', module: 'instructor', label_fa: 'مدیریت جلسات، حضور و جزوات', label_en: 'Manage sessions & materials' },
   { code: 'instructor:students', module: 'instructor', label_fa: 'مشاهده دانشجویان، یادداشت و گفتگو', label_en: 'Manage student roster & messages' },
   { code: 'instructor:homework', module: 'instructor', label_fa: 'ایجاد و تصحیح تکالیف و قالب‌ها', label_en: 'Create & grade homework' },
@@ -117,6 +121,7 @@ export const ROLE_SEEDS: RoleSeed[] = [
       'instructor:dashboard',
       'instructor:resume',
       'instructor:slots',
+      'instructor:packages',
       'instructor:bookings',
       'instructor:students',
       'instructor:homework',
@@ -136,6 +141,7 @@ export const ROLE_SEEDS: RoleSeed[] = [
       'student:dashboard',
       'student:favorites',
       'student:bookings',
+      'student:enrollments',
       'student:homework',
       'student:progress',
       'student:messages',
@@ -211,12 +217,20 @@ function seedRbacCatalog(): void {
         existing = { id: roleId }
       }
       const rpCount = (countRp.get(existing.id) as { cnt: number }).cnt
-      if (rpCount === 0) {
-        for (const pCode of r.permissions) {
-          const permRow = findPerm.get(pCode) as { id: string } | undefined
-          if (permRow) {
-            insertRp.run(existing.id, permRow.id)
-          }
+      const ensureCodes =
+        rpCount === 0
+          ? r.permissions
+          : r.code === 'admin'
+            ? ['instructor:packages', 'student:enrollments']
+            : r.code === 'instructor'
+              ? ['instructor:packages']
+              : r.code === 'student'
+                ? ['student:enrollments']
+                : []
+      for (const pCode of ensureCodes) {
+        const permRow = findPerm.get(pCode) as { id: string } | undefined
+        if (permRow) {
+          insertRp.run(existing.id, permRow.id)
         }
       }
     }
@@ -638,6 +652,33 @@ export function seedDatabase(): void {
     })
 
     addFavorite(demoStudent.id, sara.id)
+  }
+
+  if (listPackages().length === 0) {
+    const saraUser = getUserByEmail('sara@institute.com')
+    const amirUser = getUserByEmail('amir@institute.com')
+    if (saraUser) {
+      createPackage({
+        instructor_id: saraUser.id,
+        title: 'ترم تابستان — آمادگی آزمون آیلتس',
+        total_sessions: 8,
+        price: 3200000,
+        duration_minutes: 90,
+        day_of_week: 'Thursday',
+        start_time: '10:00',
+      })
+    }
+    if (amirUser) {
+      createPackage({
+        instructor_id: amirUser.id,
+        title: 'دوره ۱۰ جلسه‌ای مکالمه پیشرفته و تافل',
+        total_sessions: 10,
+        price: 4500000,
+        duration_minutes: 60,
+        day_of_week: 'Wednesday',
+        start_time: '10:30',
+      })
+    }
   }
 }
 

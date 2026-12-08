@@ -1,4 +1,5 @@
 import { http } from '../../../shared/api/http'
+import type { TermPackage } from '../../packages/api/packages'
 
 export interface AvailabilitySlot {
   id: string
@@ -51,6 +52,7 @@ export interface InstructorProfile {
   education_level: string
   is_favorite?: boolean
   availability_slots?: AvailabilitySlot[]
+  packages?: TermPackage[]
   reviews?: InstructorReview[]
 }
 

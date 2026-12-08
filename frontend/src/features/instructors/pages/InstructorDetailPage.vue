@@ -8,18 +8,28 @@ import {
   CalendarPlus,
   CheckCircle2,
   Clock,
+  CreditCard,
   GraduationCap,
   Heart,
+  Layers,
   LoaderCircle,
   MessageSquareQuote,
   Star,
   UserRoundSearch,
+  X,
 } from 'lucide-vue-next'
 
 import { resolveMediaUrl } from '../../../shared/api/media'
 import { formatDate, formatNumber } from '../../../i18n/format'
+import { HttpError } from '../../../shared/api/http'
 import { useToast } from '../../../shared/ui/useToast'
 import { useAuthStore } from '../../auth/stores/useAuthStore'
+import {
+  enrollInPackage,
+  fetchPublicPackages,
+  fetchStudentEnrollments,
+  type TermPackage,
+} from '../../packages/api/packages'
 import { createBooking, toggleFavoriteInstructor } from '../../student/api/student'
 import {
   fetchInstructor,
@@ -43,6 +53,15 @@ const bookingNote = ref('')
 const bookingSubmitting = ref(false)
 const bookingError = ref('')
 const bookingSuccess = ref(false)
+
+const packages = ref<TermPackage[]>([])
+const enrolledPackageIds = ref<string[]>([])
+const enrollModalPkg = ref<TermPackage | null>(null)
+const enrollPaymentMethod = ref<'online_gateway' | 'wallet_credit'>('online_gateway')
+const enrollNote = ref('')
+const enrollSubmitting = ref(false)
+const enrollError = ref('')
+const enrollSuccessInfo = ref<{ count: number; reference: string } | null>(null)
 
 const instructorId = computed(() => String(route.params.id ?? ''))
 
@@ -184,6 +203,66 @@ async function handleBook(): Promise<void> {
   }
 }
 
+function openTermEnrollModal(pkg: TermPackage): void {
+  enrollModalPkg.value = pkg
+  enrollPaymentMethod.value = 'online_gateway'
+  enrollNote.value = ''
+  enrollError.value = ''
+  enrollSuccessInfo.value = null
+}
+
+function closeTermEnrollModal(): void {
+  if (enrollSubmitting.value) return
+  enrollModalPkg.value = null
+  enrollError.value = ''
+  enrollSuccessInfo.value = null
+}
+
+async function handleConfirmTermEnroll(): Promise<void> {
+  if (!enrollModalPkg.value) return
+  enrollError.value = ''
+  enrollSubmitting.value = true
+  try {
+    const res = await enrollInPackage(enrollModalPkg.value.id, {
+      payment_method: enrollPaymentMethod.value,
+      note: enrollNote.value.trim(),
+    })
+    if (!enrolledPackageIds.value.includes(enrollModalPkg.value.id)) {
+      enrolledPackageIds.value = [...enrolledPackageIds.value, enrollModalPkg.value.id]
+    }
+    packages.value = packages.value.map((p) =>
+      p.id === enrollModalPkg.value?.id
+        ? { ...p, enrolled_count: (p.enrolled_count ?? 0) + 1 }
+        : p,
+    )
+    enrollSuccessInfo.value = {
+      count: res.classes.length,
+      reference: res.payment.reference,
+    }
+    toast.success(
+      t('student.packages.modal.successSubtitle', {
+        count: formatNumber(res.classes.length, locale.value),
+        ref: res.payment.reference,
+      }),
+    )
+  } catch (err) {
+    if (err instanceof HttpError) {
+      if (err.code === 'ALREADY_ENROLLED') {
+        enrollError.value = t('student.packages.modal.alreadyEnrolledError')
+      } else if (err.code === 'SCHEDULE_CONFLICT' || err.code === 'STUDENT_SCHEDULE_CONFLICT') {
+        enrollError.value = t('student.packages.modal.conflictError')
+      } else {
+        enrollError.value = err.message || t('errors.action')
+      }
+    } else {
+      enrollError.value = t('errors.action')
+    }
+    toast.error(enrollError.value)
+  } finally {
+    enrollSubmitting.value = false
+  }
+}
+
 async function load(): Promise<void> {
   if (!instructorId.value) {
     error.value = t('instructors.profile.notFound')
@@ -196,9 +275,29 @@ async function load(): Promise<void> {
   selectedSlotId.value = ''
   bookingSuccess.value = false
   bookingError.value = ''
+  packages.value = []
 
   try {
     profile.value = await fetchInstructor(instructorId.value)
+    if (Array.isArray(profile.value.packages) && profile.value.packages.length > 0) {
+      packages.value = profile.value.packages
+    } else {
+      try {
+        packages.value = await fetchPublicPackages(instructorId.value)
+      } catch {
+        packages.value = profile.value.packages ?? []
+      }
+    }
+    if (auth.user?.roles?.includes('student') || auth.user?.role === 'student') {
+      try {
+        const myEnrollments = await fetchStudentEnrollments()
+        enrolledPackageIds.value = myEnrollments
+          .filter((e) => e.status === 'active')
+          .map((e) => e.package_id)
+      } catch {
+        enrolledPackageIds.value = []
+      }
+    }
     const now = Date.now()
     const firstFree = (profile.value.availability_slots ?? []).find(
       (s) => !s.is_booked && Date.parse(s.start_at) > now,
@@ -312,6 +411,79 @@ watch(instructorId, () => {
           <section class="panel">
             <h3>{{ t('instructors.profile.bio') }}</h3>
             <p class="bio" data-test="profile-bio">{{ profile.bio || t('instructors.profile.noBio') }}</p>
+          </section>
+
+          <section class="panel term-packages-panel" data-test="term-packages-section">
+            <div class="panel-head">
+              <h3>
+                <Layers :size="18" class="inline-icon" />
+                {{ t('student.packages.sectionTitle') }}
+              </h3>
+              <p class="tz-note">{{ t('student.packages.sectionSubtitle') }}</p>
+            </div>
+
+            <div v-if="packages.length === 0" class="empty-box" data-test="term-packages-empty">
+              {{ t('student.packages.empty') }}
+            </div>
+
+            <div v-else class="term-grid">
+              <article
+                v-for="pkg in packages"
+                :key="pkg.id"
+                class="term-card"
+                data-test="term-package-card"
+              >
+                <div class="term-card-top">
+                  <strong>{{ pkg.title }}</strong>
+                  <span class="term-sessions-pill">
+                    {{ t('student.packages.sessionsCount', { count: formatNumber(pkg.total_sessions, locale) }) }}
+                  </span>
+                </div>
+
+                <p class="term-schedule">
+                  <CalendarDays :size="14" />
+                  {{
+                    t('student.packages.weeklySchedule', {
+                      day: t(`student.packages.days.${pkg.day_of_week}`),
+                      time: pkg.start_time,
+                    })
+                  }}
+                  ·
+                  {{
+                    t('student.packages.durationMinutes', {
+                      minutes: formatNumber(pkg.duration_minutes, locale),
+                    })
+                  }}
+                </p>
+
+                <div class="term-card-footer">
+                  <div class="term-price">
+                    <strong>{{ formatNumber(pkg.price, locale) }} {{ t('common.currency') }}</strong>
+                    <span>
+                      {{
+                        t('student.packages.enrolledStudents', {
+                          count: formatNumber(pkg.enrolled_count ?? 0, locale),
+                        })
+                      }}
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    class="enroll-term-btn"
+                    :disabled="enrolledPackageIds.includes(pkg.id)"
+                    data-test="enroll-term-btn"
+                    @click="openTermEnrollModal(pkg)"
+                  >
+                    {{
+                      enrolledPackageIds.includes(pkg.id)
+                        ? t('student.packages.enrolledBtn')
+                        : t('student.packages.enrollBtn')
+                    }}
+                  </button>
+                </div>
+              </article>
+            </div>
           </section>
 
           <section class="panel" data-test="availability-calendar">
@@ -434,6 +606,150 @@ watch(instructorId, () => {
             </button>
           </div>
         </aside>
+      </div>
+
+      <div
+        v-if="enrollModalPkg"
+        class="modal-backdrop"
+        role="dialog"
+        aria-modal="true"
+        data-test="term-enroll-modal"
+        @click.self="closeTermEnrollModal"
+      >
+        <div class="modal-card">
+          <header class="modal-head">
+            <div>
+              <h3>{{ t('student.packages.modal.title') }}</h3>
+              <p>{{ t('student.packages.modal.subtitle') }}</p>
+            </div>
+            <button
+              type="button"
+              class="modal-close"
+              :aria-label="t('common.close')"
+              @click="closeTermEnrollModal"
+            >
+              <X :size="18" />
+            </button>
+          </header>
+
+          <div class="modal-summary">
+            <div class="summary-row">
+              <span>{{ t('student.packages.modal.packageTitle') }}</span>
+              <strong>{{ enrollModalPkg.title }}</strong>
+            </div>
+            <div class="summary-row">
+              <span>{{ t('student.packages.modal.instructorName') }}</span>
+              <strong>{{ displayName }}</strong>
+            </div>
+            <div class="summary-row">
+              <span>{{ t('student.packages.modal.totalSessions') }}</span>
+              <strong>
+                {{
+                  t('student.packages.sessionsCount', {
+                    count: formatNumber(enrollModalPkg.total_sessions, locale),
+                  })
+                }}
+              </strong>
+            </div>
+            <div class="summary-row">
+              <span>{{ t('student.packages.modal.duration') }}</span>
+              <strong>
+                {{
+                  t('student.packages.durationMinutes', {
+                    minutes: formatNumber(enrollModalPkg.duration_minutes, locale),
+                  })
+                }}
+              </strong>
+            </div>
+            <div class="summary-row">
+              <span>{{ t('student.packages.modal.schedule') }}</span>
+              <strong>
+                {{
+                  t('student.packages.weeklySchedule', {
+                    day: t(`student.packages.days.${enrollModalPkg.day_of_week}`),
+                    time: enrollModalPkg.start_time,
+                  })
+                }}
+              </strong>
+            </div>
+            <div class="summary-row summary-total">
+              <span>{{ t('student.packages.modal.totalPrice') }}</span>
+              <strong>
+                {{ formatNumber(enrollModalPkg.price, locale) }} {{ t('common.currency') }}
+              </strong>
+            </div>
+          </div>
+
+          <div v-if="enrollSuccessInfo" class="inline-success" data-test="term-enroll-success">
+            <CheckCircle2 :size="18" />
+            <strong>{{ t('student.packages.modal.successTitle') }}</strong>
+            <span>
+              {{
+                t('student.packages.modal.successSubtitle', {
+                  count: formatNumber(enrollSuccessInfo.count, locale),
+                  ref: enrollSuccessInfo.reference,
+                })
+              }}
+            </span>
+            <button
+              type="button"
+              class="go-classes-btn"
+              data-test="term-go-classes"
+              @click="router.push({ name: 'dashboard-classes' })"
+            >
+              {{ t('student.packages.modal.goToClasses') }}
+            </button>
+          </div>
+
+          <template v-else>
+            <label class="note-field">
+              <span>{{ t('student.packages.modal.paymentMethod') }}</span>
+              <select v-model="enrollPaymentMethod" class="modal-select" data-test="term-payment-method">
+                <option value="online_gateway">{{ t('student.packages.modal.gatewayOnline') }}</option>
+                <option value="wallet_credit">{{ t('student.packages.modal.walletCredit') }}</option>
+              </select>
+            </label>
+
+            <label class="note-field">
+              <span>{{ t('student.packages.modal.noteLabel') }}</span>
+              <textarea
+                v-model="enrollNote"
+                rows="2"
+                :placeholder="t('student.packages.modal.notePlaceholder')"
+                data-test="term-enroll-note"
+              ></textarea>
+            </label>
+
+            <p v-if="enrollError" class="inline-error" role="alert" data-test="term-enroll-error">
+              {{ enrollError }}
+            </p>
+
+            <div class="modal-actions">
+              <button
+                type="button"
+                class="cancel-modal-btn"
+                :disabled="enrollSubmitting"
+                @click="closeTermEnrollModal"
+              >
+                {{ t('common.cancel') }}
+              </button>
+              <button
+                type="button"
+                class="book-button"
+                :disabled="enrollSubmitting"
+                data-test="confirm-term-enroll"
+                @click="handleConfirmTermEnroll"
+              >
+                <CreditCard :size="17" aria-hidden="true" />
+                {{
+                  enrollSubmitting
+                    ? t('student.packages.modal.processing')
+                    : t('student.packages.modal.confirmPay')
+                }}
+              </button>
+            </div>
+          </template>
+        </div>
       </div>
     </template>
   </section>
@@ -968,6 +1284,226 @@ watch(instructorId, () => {
 .book-button:disabled {
   cursor: not-allowed;
   opacity: 0.7;
+}
+
+.term-packages-panel {
+  border-top: 2px solid var(--primary);
+}
+
+.term-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 14px;
+}
+
+.term-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid rgba(31, 111, 92, 0.2);
+  border-radius: var(--radius);
+  background: linear-gradient(180deg, var(--primary-light) 0%, var(--bg) 55%);
+}
+
+.term-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.term-card-top strong {
+  color: var(--text);
+  font-size: var(--font-size-sm);
+}
+
+.term-sessions-pill {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--card-bg);
+  color: var(--primary);
+  border: 1px solid rgba(31, 111, 92, 0.25);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.term-schedule {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+}
+
+.term-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.term-price {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.term-price strong {
+  color: var(--primary);
+  font-size: var(--font-size-sm);
+}
+
+.term-price span {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.enroll-term-btn {
+  padding: 8px 14px;
+  border: 1px solid var(--primary);
+  border-radius: var(--radius);
+  background: var(--primary);
+  color: #fff;
+  font-family: inherit;
+  font-size: var(--font-size-xs);
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.enroll-term-btn:hover:not(:disabled) {
+  background: var(--primary-hover);
+}
+
+.enroll-term-btn:disabled {
+  background: var(--primary-light);
+  color: var(--primary);
+  border-color: rgba(31, 111, 92, 0.3);
+  cursor: default;
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(15, 23, 42, 0.55);
+  backdrop-filter: blur(4px);
+}
+
+.modal-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(500px, 100%);
+  padding: 22px 24px;
+  border-radius: var(--radius-lg);
+  background: var(--card-bg);
+  box-shadow: 0 24px 48px rgba(15, 23, 42, 0.22);
+  border-top: 3px solid var(--primary);
+}
+
+.modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.modal-head h3 {
+  margin: 0 0 4px;
+  color: var(--primary);
+  font-size: var(--font-size-body);
+}
+
+.modal-head p {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+  line-height: 1.6;
+}
+
+.modal-close {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.modal-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border-radius: var(--radius);
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+
+.summary-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+}
+
+.summary-row strong {
+  color: var(--text);
+}
+
+.summary-total {
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  font-size: var(--font-size-sm);
+}
+
+.summary-total strong {
+  color: var(--primary);
+  font-size: var(--font-size-body);
+}
+
+.modal-select {
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--font-size-xs);
+}
+
+.modal-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cancel-modal-btn {
+  padding: 11px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  cursor: pointer;
 }
 
 @media (max-width: 960px) {

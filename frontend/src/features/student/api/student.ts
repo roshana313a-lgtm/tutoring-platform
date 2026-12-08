@@ -54,6 +54,8 @@ export interface StudentBooking {
   instructor_languages: string[]
   instructor_rate: number
   slot_id: string
+  enrollment_id?: string | null
+  package_title?: string | null
   start_at: string
   end_at: string
   is_trial: boolean

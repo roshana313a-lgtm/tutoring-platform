@@ -67,6 +67,7 @@ describe('DashboardLayout role-based sidebar', () => {
     expect(sidebarLabels(wrapper)).toEqual([
       'داشبورد',
       'کلاس‌های من',
+      'مدیریت ترم‌ها',
       'دانشجویان من',
       'ارسال تکلیف',
       'ارزیابی‌ها',
