@@ -13,7 +13,7 @@ import { useAuthStore } from '../../src/features/auth/stores/useAuthStore'
 import InstructorPackagesPage from '../../src/features/instructor/pages/InstructorPackagesPage.vue'
 import InstructorDetailPage from '../../src/features/instructors/pages/InstructorDetailPage.vue'
 import { routes } from '../../src/router'
-import { clearStoredToken, HttpError, setStoredToken } from '../../src/shared/api/http'
+import { ApiError, clearStoredToken, setStoredToken } from '../../src/shared/api/http'
 
 const mockCreatePackage = vi.fn()
 const mockFetchInstructorPackages = vi.fn()
@@ -243,7 +243,7 @@ describe('InstructorPackagesPage & InstructorDetailPage term flows', () => {
     })
     mockFetchStudentEnrollments.mockResolvedValue([])
     mockEnrollInPackage
-      .mockRejectedValueOnce(new HttpError(409, 'SCHEDULE_CONFLICT', 'Conflict'))
+      .mockRejectedValueOnce(new ApiError(409, 'SCHEDULE_CONFLICT', 'Conflict'))
       .mockResolvedValueOnce({
         enrollment: {
           id: 'enr-1',

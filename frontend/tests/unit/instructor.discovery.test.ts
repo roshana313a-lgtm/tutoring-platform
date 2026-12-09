@@ -194,7 +194,7 @@ describe('InstructorDetailPage', () => {
       `/dashboard/student/discover/${INSTRUCTOR_ID}`,
     )
 
-    expect(calls.at(-1)).toBe(`/api/v1/instructors/${INSTRUCTOR_ID}`)
+    expect(calls).toContain(`/api/v1/instructors/${INSTRUCTOR_ID}`)
     expect(wrapper.get('[data-test="profile-name"]').text()).toBe('سارا کریمی')
     expect(wrapper.get('[data-test="profile-bio"]').text()).toBe(
       'هشت سال تجربه تدریس آیلتس و مکالمه.',

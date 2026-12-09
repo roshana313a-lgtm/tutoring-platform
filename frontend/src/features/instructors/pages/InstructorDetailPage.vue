@@ -21,7 +21,7 @@ import {
 
 import { resolveMediaUrl } from '../../../shared/api/media'
 import { formatDate, formatNumber } from '../../../i18n/format'
-import { HttpError } from '../../../shared/api/http'
+import { ApiError } from '../../../shared/api/http'
 import { useToast } from '../../../shared/ui/useToast'
 import { useAuthStore } from '../../auth/stores/useAuthStore'
 import {
@@ -246,7 +246,7 @@ async function handleConfirmTermEnroll(): Promise<void> {
       }),
     )
   } catch (err) {
-    if (err instanceof HttpError) {
+    if (err instanceof ApiError) {
       if (err.code === 'ALREADY_ENROLLED') {
         enrollError.value = t('student.packages.modal.alreadyEnrolledError')
       } else if (err.code === 'SCHEDULE_CONFLICT' || err.code === 'STUDENT_SCHEDULE_CONFLICT') {
