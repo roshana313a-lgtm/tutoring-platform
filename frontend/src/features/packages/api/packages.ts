@@ -26,7 +26,8 @@ export interface TermPackage {
   total_sessions: number
   price: number
   duration_minutes: number
-  day_of_week: DayOfWeek
+  day_of_week: DayOfWeek[]
+  alternating_weeks: boolean
   start_time: string
   is_active: boolean
   enrolled_count?: number
@@ -56,7 +57,8 @@ export interface InstructorPackageEnrollment {
   created_at: string
   package_title: string
   total_sessions: number
-  day_of_week: string
+  day_of_week: DayOfWeek[]
+  alternating_weeks: boolean
   start_time: string
   student_name: string
   student_email: string
@@ -72,7 +74,8 @@ export interface CreatePackagePayload {
   total_sessions: number
   price: number
   duration_minutes: number
-  day_of_week: DayOfWeek
+  day_of_week: DayOfWeek[]
+  alternating_weeks: boolean
   start_time: string
 }
 
@@ -91,6 +94,41 @@ export interface EnrollPackageResponse {
     amount: number
     reference: string
   }
+}
+
+export function normalizePackageDays(days: DayOfWeek[] | string | undefined): DayOfWeek[] {
+  if (Array.isArray(days)) return days
+  if (typeof days === 'string' && days.trim()) {
+    try {
+      const parsed = JSON.parse(days)
+      if (Array.isArray(parsed)) return parsed as DayOfWeek[]
+    } catch {
+      return [days.trim() as DayOfWeek]
+    }
+  }
+  return []
+}
+
+export function formatPackageSchedule(
+  daysInput: DayOfWeek[] | string | undefined,
+  startTime: string,
+  alternatingWeeks: boolean | undefined,
+  t: (key: string, params?: Record<string, unknown>) => string,
+  locale: string,
+): string {
+  const days = normalizePackageDays(daysInput)
+  const separator = locale === 'fa' ? '، ' : ', '
+  const dayLabel = days.map((day) => t(`student.packages.days.${day}`)).join(separator)
+  if (alternatingWeeks) {
+    return t('student.packages.biweeklySchedule', {
+      days: dayLabel,
+      time: startTime,
+    })
+  }
+  return t('student.packages.weeklySchedule', {
+    day: dayLabel,
+    time: startTime,
+  })
 }
 
 export function fetchPublicPackages(instructorId?: string): Promise<TermPackage[]> {

@@ -23,7 +23,7 @@ import {
 
 import { useAuthStore } from '../../auth/stores/useAuthStore'
 import { resolveMediaUrl } from '../../../shared/api/media'
-import { formatDate, formatNumber } from '../../../i18n/format'
+import { formatDate, formatNumber, localizeLanguage } from '../../../i18n/format'
 import { fetchStudentStats, type StudentStats } from '../api/stats'
 import { fetchInstructors, type InstructorListItem } from '../../instructors/api/instructors'
 import ProfileCompletionBanner from '../components/ProfileCompletionBanner.vue'
@@ -209,7 +209,9 @@ function instructorName(instructor: InstructorListItem): string {
 function instructorLanguages(instructor: InstructorListItem): string {
   const languages = instructor.teaching_languages ?? []
   if (languages.length === 0) return t('dashboard.student.instructors.noLanguage')
-  return languages.join(locale.value === 'fa' ? '، ' : ', ')
+  return languages
+    .map((l) => localizeLanguage(l, t))
+    .join(locale.value === 'fa' ? '، ' : ', ')
 }
 
 function instructorRate(instructor: InstructorListItem): string {
@@ -315,7 +317,7 @@ onBeforeUnmount(() => {
           <span>
             {{ t('student.dashboard.levelProgressHint', { percent: formatNumber(courseProgressPercent, locale) }) }}
           </span>
-          <strong class="tabular">{{ formatNumber(courseProgressPercent, locale) }}٪</strong>
+          <strong class="tabular">{{ formatNumber(courseProgressPercent, locale) }}{{ locale === 'en' ? '%' : '٪' }}</strong>
         </div>
       </div>
     </header>

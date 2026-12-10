@@ -4,7 +4,8 @@ import { getDb } from '../backend/db.js'
 import {
   findScheduleConflicts,
   generateTermClassDates,
-  normalizeDayOfWeek,
+  intervalsOverlap,
+  normalizeDaysOfWeek,
   parseStartTime,
   type DayOfWeek,
   type ScheduleConflict,
@@ -293,8 +294,9 @@ export interface PackageRecord {
   total_sessions: number
   price: number
   duration_minutes: number
-  day_of_week: DayOfWeek
+  day_of_week: DayOfWeek[]
   start_time: string
+  alternating_weeks: boolean
   is_active: boolean
   created_at: string
 }
@@ -1161,14 +1163,241 @@ export function getBookingById(bookingId: string): BookingRecord | null {
   return row ? hydrateBooking(row) : null
 }
 
-export function hasStudentBookingConflict(studentId: string, startAt: string): boolean {
-  const row = getDb()
+export function hasStudentBookingConflict(
+  studentId: string,
+  startAt: string,
+  endAt?: string,
+  excludeBookingId?: string,
+): boolean {
+  const rows = getDb()
     .prepare(
-      `SELECT COUNT(*) AS cnt FROM bookings
-       WHERE student_id = ? AND start_at = ? AND status IN ('confirmed', 'rescheduled')`,
+      `SELECT id, start_at, end_at FROM bookings
+       WHERE student_id = ? AND status IN ('confirmed', 'rescheduled')`,
     )
-    .get(studentId, startAt) as { cnt: number }
-  return row.cnt > 0
+    .all(studentId) as Array<{ id: string; start_at: string; end_at: string }>
+
+  const effectiveEndAt =
+    endAt ??
+    (() => {
+      const startMs = Date.parse(startAt)
+      return Number.isFinite(startMs) ? new Date(startMs + 3_600_000).toISOString() : startAt
+    })()
+
+  return rows.some((row) => {
+    if (excludeBookingId && row.id === excludeBookingId) return false
+    return intervalsOverlap(startAt, effectiveEndAt, row.start_at, row.end_at)
+  })
+}
+
+export function hasInstructorTimeOffConflict(
+  instructorId: string,
+  startAt: string,
+  endAt: string,
+): boolean {
+  const blocks = listInstructorTimeOff(instructorId)
+  return blocks.some((block) => intervalsOverlap(startAt, endAt, block.start_at, block.end_at))
+}
+
+export type AtomicBookingResult =
+  | { ok: true }
+  | { ok: false; status: number; code: string; message: string }
+
+export function bookSlotAtomic(params: {
+  slotId: string
+  studentId: string
+  instructorId: string
+  booking: BookingRecord
+}): AtomicBookingResult {
+  const db = getDb()
+  const materialsJson = JSON.stringify(params.booking.materials)
+  const enrollmentId = params.booking.enrollment_id ?? null
+
+  const tx = db.transaction((): AtomicBookingResult => {
+    if (hasInstructorTimeOffConflict(params.instructorId, params.booking.start_at, params.booking.end_at)) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'TIME_OFF_CONFLICT',
+        message: 'Instructor is unavailable during this time-off period',
+      }
+    }
+
+    if (hasStudentBookingConflict(params.studentId, params.booking.start_at, params.booking.end_at)) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'BOOKING_CONFLICT',
+        message: 'You already have a class scheduled during this time',
+      }
+    }
+
+    const claim = db
+      .prepare(
+        `UPDATE availability_slots
+         SET is_booked = 1, booked_by_booking_id = ?
+         WHERE id = ? AND instructor_id = ? AND is_booked = 0`,
+      )
+      .run(params.booking.id, params.slotId, params.instructorId)
+
+    if (claim.changes === 0) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'SLOT_UNAVAILABLE',
+        message: 'This slot has already been booked',
+      }
+    }
+
+    db.prepare(
+      `INSERT INTO bookings (
+        id, student_id, instructor_id, slot_id, enrollment_id, start_at, end_at, is_trial, note,
+        status, session_status, attendance, attendance_dispute_reason, join_url,
+        recording_url, materials_json, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      params.booking.id,
+      params.booking.student_id,
+      params.booking.instructor_id,
+      params.booking.slot_id,
+      enrollmentId,
+      params.booking.start_at,
+      params.booking.end_at,
+      params.booking.is_trial ? 1 : 0,
+      params.booking.note,
+      params.booking.status,
+      params.booking.session_status,
+      params.booking.attendance,
+      params.booking.attendance_dispute_reason,
+      params.booking.join_url,
+      params.booking.recording_url,
+      materialsJson,
+      params.booking.created_at,
+    )
+
+    db.prepare(
+      `INSERT INTO classes (
+        id, booking_id, student_id, instructor_id, enrollment_id, start_at, end_at, session_status,
+        join_url, recording_url, materials_json, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      crypto.randomUUID(),
+      params.booking.id,
+      params.booking.student_id,
+      params.booking.instructor_id,
+      enrollmentId,
+      params.booking.start_at,
+      params.booking.end_at,
+      params.booking.session_status,
+      params.booking.join_url,
+      params.booking.recording_url,
+      materialsJson,
+      params.booking.created_at,
+    )
+
+    return { ok: true }
+  })
+
+  return tx()
+}
+
+export function rescheduleBookingAtomic(params: {
+  booking: BookingRecord
+  oldSlotId: string
+  newSlot: AvailabilitySlot
+}): AtomicBookingResult {
+  const db = getDb()
+  const materialsJson = JSON.stringify(params.booking.materials)
+
+  const tx = db.transaction((): AtomicBookingResult => {
+    if (
+      hasInstructorTimeOffConflict(
+        params.booking.instructor_id,
+        params.newSlot.start_at,
+        params.newSlot.end_at,
+      )
+    ) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'TIME_OFF_CONFLICT',
+        message: 'Instructor is unavailable during the selected time-off period',
+      }
+    }
+
+    if (
+      hasStudentBookingConflict(
+        params.booking.student_id,
+        params.newSlot.start_at,
+        params.newSlot.end_at,
+        params.booking.id,
+      )
+    ) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'BOOKING_CONFLICT',
+        message: 'You already have another class scheduled during this time',
+      }
+    }
+
+    const claim = db
+      .prepare(
+        `UPDATE availability_slots
+         SET is_booked = 1, booked_by_booking_id = ?
+         WHERE id = ? AND instructor_id = ? AND is_booked = 0`,
+      )
+      .run(params.booking.id, params.newSlot.id, params.booking.instructor_id)
+
+    if (claim.changes === 0) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'SLOT_UNAVAILABLE',
+        message: 'Selected slot is already booked',
+      }
+    }
+
+    db.prepare(
+      `UPDATE availability_slots
+       SET is_booked = 0, booked_by_booking_id = NULL
+       WHERE id = ? AND booked_by_booking_id = ?`,
+    ).run(params.oldSlotId, params.booking.id)
+
+    db.prepare(
+      `UPDATE bookings SET
+        slot_id = ?, start_at = ?, end_at = ?, status = ?, session_status = ?,
+        attendance = ?, attendance_dispute_reason = ?, recording_url = ?, materials_json = ?
+      WHERE id = ?`,
+    ).run(
+      params.newSlot.id,
+      params.newSlot.start_at,
+      params.newSlot.end_at,
+      'rescheduled',
+      params.booking.session_status,
+      params.booking.attendance,
+      params.booking.attendance_dispute_reason,
+      params.booking.recording_url,
+      materialsJson,
+      params.booking.id,
+    )
+
+    db.prepare(
+      `UPDATE classes SET
+        start_at = ?, end_at = ?, session_status = ?, recording_url = ?, materials_json = ?
+      WHERE booking_id = ?`,
+    ).run(
+      params.newSlot.start_at,
+      params.newSlot.end_at,
+      params.booking.session_status,
+      params.booking.recording_url,
+      materialsJson,
+      params.booking.id,
+    )
+
+    return { ok: true }
+  })
+
+  return tx()
 }
 
 export function insertBooking(booking: BookingRecord): void {
@@ -2386,6 +2615,7 @@ interface RawPackageRow {
   duration_minutes: number
   day_of_week: string
   start_time: string
+  alternating_weeks: number
   is_active: number
   created_at: string
 }
@@ -2398,8 +2628,9 @@ function hydratePackage(row: RawPackageRow): PackageRecord {
     total_sessions: row.total_sessions,
     price: row.price,
     duration_minutes: row.duration_minutes,
-    day_of_week: normalizeDayOfWeek(row.day_of_week),
+    day_of_week: normalizeDaysOfWeek(row.day_of_week),
     start_time: row.start_time,
+    alternating_weeks: Boolean(row.alternating_weeks),
     is_active: Boolean(row.is_active),
     created_at: row.created_at,
   }
@@ -2412,12 +2643,13 @@ export function createPackage(params: {
   total_sessions: number
   price: number
   duration_minutes: number
-  day_of_week: string
+  day_of_week: string | readonly string[]
   start_time: string
+  alternating_weeks?: boolean
   is_active?: boolean
   created_at?: string
 }): PackageRecord {
-  const normalizedDay = normalizeDayOfWeek(params.day_of_week)
+  const normalizedDays = normalizeDaysOfWeek(params.day_of_week)
   parseStartTime(params.start_time)
 
   const pkg: PackageRecord = {
@@ -2427,8 +2659,9 @@ export function createPackage(params: {
     total_sessions: Math.trunc(params.total_sessions),
     price: Math.trunc(params.price),
     duration_minutes: Math.trunc(params.duration_minutes),
-    day_of_week: normalizedDay,
+    day_of_week: normalizedDays,
     start_time: params.start_time.trim(),
+    alternating_weeks: Boolean(params.alternating_weeks),
     is_active: params.is_active ?? true,
     created_at: params.created_at ?? new Date().toISOString(),
   }
@@ -2437,8 +2670,8 @@ export function createPackage(params: {
     .prepare(
       `INSERT INTO packages (
         id, instructor_id, title, total_sessions, price, duration_minutes,
-        day_of_week, start_time, is_active, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        day_of_week, start_time, alternating_weeks, is_active, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       pkg.id,
@@ -2447,8 +2680,9 @@ export function createPackage(params: {
       pkg.total_sessions,
       pkg.price,
       pkg.duration_minutes,
-      pkg.day_of_week,
+      JSON.stringify(pkg.day_of_week),
       pkg.start_time,
+      pkg.alternating_weeks ? 1 : 0,
       pkg.is_active ? 1 : 0,
       pkg.created_at,
     )
@@ -2592,6 +2826,7 @@ export function enrollStudentInPackageAtomic(params: {
       start_time: params.pkg.start_time,
       total_sessions: params.pkg.total_sessions,
       duration_minutes: params.pkg.duration_minutes,
+      alternating_weeks: params.pkg.alternating_weeks,
     })
 
     const instructorConflicts = findScheduleConflicts(

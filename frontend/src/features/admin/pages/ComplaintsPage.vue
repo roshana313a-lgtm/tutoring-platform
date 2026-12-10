@@ -208,7 +208,7 @@ onBeforeUnmount(() => {
       </label>
 
       <select v-model="statusFilter" class="select-control" data-test="complaints-status-filter">
-        <option value="all">همه وضعیت‌ها</option>
+        <option value="all">{{ t('admin.complaints.allStatuses') }}</option>
         <option value="open">{{ t('admin.complaints.status.open') }}</option>
         <option value="in_progress">{{ t('admin.complaints.status.in_progress') }}</option>
         <option value="resolved">{{ t('admin.complaints.status.resolved') }}</option>
@@ -246,7 +246,7 @@ onBeforeUnmount(() => {
               <td class="subject">
                 <strong data-test="complaint-subject">{{ item.subject }}</strong>
                 <span class="description">{{ item.description }}</span>
-                <span v-if="item.admin_reply" class="reply-badge">پاسخ رسمی ثبت شده</span>
+                <span v-if="item.admin_reply" class="reply-badge">{{ t('admin.complaints.officialReplyRecorded') }}</span>
               </td>
               <td>
                 <span class="user" data-test="complaint-user">
@@ -307,13 +307,18 @@ onBeforeUnmount(() => {
 
         <div v-if="totalPages > 1" class="pager" data-test="complaints-pager">
           <button type="button" class="action" :disabled="currentPage <= 1" @click="currentPage -= 1">
-            صفحه قبل
+            {{ t('common.prevPage') }}
           </button>
           <span class="pager-info tabular">
-            صفحه {{ formatNumber(currentPage, locale) }} از {{ formatNumber(totalPages, locale) }}
+            {{
+              t('common.pageOf', {
+                current: formatNumber(currentPage, locale),
+                total: formatNumber(totalPages, locale),
+              })
+            }}
           </span>
           <button type="button" class="action" :disabled="currentPage >= totalPages" @click="currentPage += 1">
-            صفحه بعد
+            {{ t('common.nextPage') }}
           </button>
         </div>
       </div>
@@ -345,7 +350,7 @@ onBeforeUnmount(() => {
         </header>
 
         <div class="ticket-message">
-          <strong>متن گزارش کاربر:</strong>
+          <strong>{{ t('admin.complaints.userReportLabel') }}</strong>
           <p>{{ selectedComplaint.description }}</p>
         </div>
 
@@ -392,14 +397,14 @@ onBeforeUnmount(() => {
         </label>
 
         <div class="drawer-actions">
-          <button type="button" class="action" @click="selectedComplaint = null">بستن</button>
+          <button type="button" class="action" @click="selectedComplaint = null">{{ t('common.close') }}</button>
           <button
             type="submit"
             class="action action-resolve"
             :disabled="savingDrawer"
             data-test="drawer-save"
           >
-            {{ savingDrawer ? 'در حال ذخیره…' : 'ذخیره پاسخ و وضعیت' }}
+            {{ savingDrawer ? t('common.saving') : t('admin.complaints.saveDrawerBtn') }}
           </button>
         </div>
       </form>
@@ -416,6 +421,7 @@ onBeforeUnmount(() => {
 
 .page-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
@@ -448,7 +454,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 6px;
   padding: 6px 14px;
-  border-radius: 999px;
+  border-radius: 8px;
   background: var(--primary-light);
   color: var(--primary);
   font-size: var(--font-size-sm);
@@ -555,7 +561,7 @@ onBeforeUnmount(() => {
 .complaints-table {
   width: 100%;
   border-collapse: collapse;
-  text-align: right;
+  text-align: start;
 }
 
 .complaints-table th,
@@ -629,7 +635,7 @@ onBeforeUnmount(() => {
 
 .status-chip {
   padding: 4px 11px;
-  border-radius: 999px;
+  border-radius: 8px;
   font-size: var(--font-size-xs);
   font-weight: 700;
   white-space: nowrap;

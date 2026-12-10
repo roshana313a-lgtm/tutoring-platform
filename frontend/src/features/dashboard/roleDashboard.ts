@@ -43,6 +43,9 @@ export function dashboardRouteNameForUser(
   if (roles.includes('student') || permissions.includes('student:dashboard')) {
     return DASHBOARD_ROUTE_NAMES.student
   }
+  if (roles.length > 0 || permissions.length > 0) {
+    return 'profile'
+  }
   return dashboardRouteName(user.role)
 }
 

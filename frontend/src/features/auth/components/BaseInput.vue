@@ -8,7 +8,7 @@ const { t } = useI18n()
 
 const props = withDefaults(
   defineProps<{
-    modelValue: string
+    modelValue?: string
     label: string
     type?: string
     name?: string
@@ -16,6 +16,7 @@ const props = withDefaults(
     autocomplete?: string
   }>(),
   {
+    modelValue: '',
     type: 'text',
   },
 )
@@ -79,7 +80,7 @@ const resolvedType = computed(() =>
 .field {
   display: block;
   margin-bottom: 18px;
-  text-align: right;
+  text-align: start;
 }
 
 .field-label {
@@ -108,7 +109,7 @@ input {
 }
 
 .with-toggle input {
-  padding-left: 44px;
+  padding-inline-end: 44px;
 }
 
 input:focus {
@@ -125,7 +126,7 @@ input:focus {
 
 .eye-button {
   position: absolute;
-  left: 10px;
+  inset-inline-end: 10px;
   top: 50%;
   transform: translateY(-50%);
   display: grid;
@@ -155,7 +156,7 @@ input:focus {
   }
 
   .with-toggle input {
-    padding-left: 40px;
+    padding-inline-end: 40px;
   }
 }
 </style>

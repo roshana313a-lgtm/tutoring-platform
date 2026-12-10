@@ -773,7 +773,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 6px;
   padding: 6px 14px;
-  border-radius: 999px;
+  border-radius: 8px;
   background: var(--primary-light);
   color: var(--primary);
   font-size: var(--font-size-sm);
@@ -913,7 +913,7 @@ onBeforeUnmount(() => {
 .roles-table {
   width: 100%;
   border-collapse: collapse;
-  text-align: inherit;
+  text-align: start;
 }
 
 .roles-table th,
@@ -968,7 +968,7 @@ onBeforeUnmount(() => {
 
 .role-chip {
   padding: 4px 10px;
-  border-radius: 999px;
+  border-radius: 8px;
   background: var(--primary-light);
   color: var(--primary);
   font-size: var(--font-size-xs);

@@ -664,8 +664,9 @@ export function seedDatabase(): void {
         total_sessions: 8,
         price: 3200000,
         duration_minutes: 90,
-        day_of_week: 'Thursday',
+        day_of_week: ['Saturday', 'Thursday'],
         start_time: '10:00',
+        alternating_weeks: false,
       })
     }
     if (amirUser) {
@@ -675,8 +676,9 @@ export function seedDatabase(): void {
         total_sessions: 10,
         price: 4500000,
         duration_minutes: 60,
-        day_of_week: 'Wednesday',
+        day_of_week: ['Monday', 'Wednesday'],
         start_time: '10:30',
+        alternating_weeks: false,
       })
     }
   }

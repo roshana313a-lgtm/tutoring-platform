@@ -18,9 +18,13 @@ const auth = useAuthStore()
 const toast = useToast()
 const { t, locale } = useI18n()
 
-const role = computed(() => auth.user?.role ?? 'student')
-const isStudent = computed(() => role.value === 'student')
-const isInstructor = computed(() => role.value === 'instructor')
+const KNOWN_ROLE_KEYS = new Set(['student', 'instructor', 'admin', 'academic_manager'])
+const isStudent = computed(() => auth.hasRole('student'))
+const isInstructor = computed(() => auth.hasRole('instructor'))
+
+function roleDisplayLabel(roleCode: string): string {
+  return KNOWN_ROLE_KEYS.has(roleCode) ? t(`roles.${roleCode}`) : roleCode
+}
 
 const MAX_SUMMARY = 200
 
@@ -259,7 +263,7 @@ watch(
 )
 
 const subtitle = computed(() =>
-  isStudent.value
+  isStudent.value && !isInstructor.value
     ? t('profile.subtitleStudent')
     : isInstructor.value
       ? t('profile.subtitleInstructor')
@@ -325,7 +329,12 @@ const onSubmit = handleSubmit(async (values) => {
         <h2>{{ t('profile.title') }}</h2>
         <p class="subtitle">{{ subtitle }}</p>
       </div>
-      <span class="role-chip">{{ auth.user?.role ? t(`roles.${auth.user.role}`) : '—' }}</span>
+      <div v-if="auth.userRoles.length > 0" class="role-chips" data-test="profile-roles">
+        <span v-for="code in auth.userRoles" :key="code" class="role-chip">
+          {{ roleDisplayLabel(code) }}
+        </span>
+      </div>
+      <span v-else class="role-chip">—</span>
     </header>
 
     <div class="completion-strip" data-test="profile-completion-meter">
@@ -442,7 +451,7 @@ const onSubmit = handleSubmit(async (values) => {
         </div>
       </template>
 
-      <template v-else-if="isInstructor">
+      <template v-if="isInstructor">
         <div class="section-title" data-test="instructor-section">
           <h3>{{ t('profile.teaching') }}</h3>
           <p>{{ t('profile.teachingHint') }}</p>
@@ -631,17 +640,20 @@ const onSubmit = handleSubmit(async (values) => {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 16px;
   padding: 24px 28px;
-  background: var(--card-bg);
+  border: 1px solid var(--primary-border);
   border-radius: var(--radius-lg);
+  background: var(--primary-surface);
   box-shadow: var(--shadow);
 }
 
 .eyebrow {
   margin: 0 0 4px;
-  color: var(--text-muted);
+  color: var(--primary);
   font-size: var(--font-size-xs);
+  font-weight: 700;
 }
 
 .profile-header h2 {
@@ -656,10 +668,17 @@ const onSubmit = handleSubmit(async (values) => {
   font-size: var(--font-size-sm);
 }
 
+.role-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .role-chip {
   padding: 6px 14px;
-  border-radius: 999px;
-  background: var(--primary-light);
+  border: 1px solid var(--primary-border);
+  border-radius: 8px;
+  background: var(--card-bg);
   color: var(--primary);
   font-size: var(--font-size-sm);
   font-weight: 600;
@@ -780,7 +799,7 @@ const onSubmit = handleSubmit(async (values) => {
 
 .field {
   display: block;
-  text-align: right;
+  text-align: start;
 }
 
 .field-label {
@@ -835,7 +854,7 @@ textarea {
   margin-top: 6px;
   color: var(--text-muted);
   font-size: var(--font-size-xs);
-  text-align: left;
+  text-align: end;
 }
 
 .upload-hint {
@@ -857,7 +876,7 @@ textarea {
   gap: 6px;
   padding: 8px 14px;
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: 10px;
   background: var(--bg);
   font-size: var(--font-size-sm);
   cursor: pointer;
@@ -957,7 +976,7 @@ textarea {
 
 .auto-badge {
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: 8px;
   background: var(--primary-light);
   color: var(--primary);
   font-size: 0.7rem;
@@ -985,10 +1004,6 @@ textarea {
   color: var(--error);
   font-size: var(--font-size-xs);
   cursor: pointer;
-}
-
-html[dir='ltr'] .field {
-  text-align: left;
 }
 
 @media (max-width: 600px) {

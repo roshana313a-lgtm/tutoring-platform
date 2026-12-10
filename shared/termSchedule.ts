@@ -67,6 +67,44 @@ export function normalizeDayOfWeek(day: string): DayOfWeek {
   return canonical[idx]!
 }
 
+export function normalizeDaysOfWeek(input: string | readonly string[]): DayOfWeek[] {
+  let rawItems: string[] = []
+  if (typeof input === 'string') {
+    const trimmed = input.trim()
+    if (!trimmed) {
+      throw new Error('At least one day_of_week must be provided')
+    }
+    if (trimmed.startsWith('[')) {
+      const parsed = JSON.parse(trimmed) as unknown
+      if (!Array.isArray(parsed)) {
+        throw new Error('Invalid day_of_week JSON array')
+      }
+      rawItems = parsed.map((item) => String(item))
+    } else if (trimmed.includes(',')) {
+      rawItems = trimmed.split(',')
+    } else {
+      rawItems = [trimmed]
+    }
+  } else if (Array.isArray(input)) {
+    rawItems = input.map((item) => String(item))
+  } else {
+    throw new Error('Invalid day_of_week input')
+  }
+
+  const unique = new Set<DayOfWeek>()
+  for (const item of rawItems) {
+    const trimmed = item.trim()
+    if (!trimmed) continue
+    unique.add(normalizeDayOfWeek(trimmed))
+  }
+
+  if (unique.size === 0) {
+    throw new Error('At least one day_of_week must be provided')
+  }
+
+  return DAYS_OF_WEEK.filter((day) => unique.has(day))
+}
+
 export function dayOfWeekToIndex(day: string): number {
   const idx = DAY_INDEX_BY_NAME[day.trim().toLowerCase()]
   if (idx === undefined) {
@@ -87,23 +125,27 @@ export function parseStartTime(startTime: string): { hour: number; minute: numbe
 }
 
 /**
- * Generates `total_sessions` weekly class intervals matching `day_of_week` and `start_time`
+ * Generates `total_sessions` class intervals matching one or more `day_of_week` values and `start_time`
  * starting from the next upcoming occurrence strictly after `fromDate`.
+ * Supports `alternating_weeks` (odd/even cycle scheduling: active cycle week, skip 1 week, repeat).
  * `timezoneOffsetMinutes` defaults to 210 (Asia/Tehran, UTC+03:30) so wall-clock times remain
  * consistent regardless of host OS timezone.
  */
 export function generateTermClassDates(params: {
-  day_of_week: string
+  day_of_week: string | readonly string[]
   start_time: string
   total_sessions: number
   duration_minutes: number
+  alternating_weeks?: boolean
   fromDate?: Date
   timezoneOffsetMinutes?: number
 }): GeneratedTermSession[] {
-  const targetDow = dayOfWeekToIndex(params.day_of_week)
+  const normalizedDays = normalizeDaysOfWeek(params.day_of_week)
+  const targetDows = new Set(normalizedDays.map(dayOfWeekToIndex))
   const { hour, minute } = parseStartTime(params.start_time)
   const totalSessions = Math.trunc(params.total_sessions)
   const durationMinutes = Math.trunc(params.duration_minutes)
+  const alternatingWeeks = Boolean(params.alternating_weeks)
 
   if (!Number.isFinite(totalSessions) || totalSessions < 1 || totalSessions > 52) {
     throw new Error('total_sessions must be an integer between 1 and 52')
@@ -115,39 +157,40 @@ export function generateTermClassDates(params: {
   const offsetMs = (params.timezoneOffsetMinutes ?? 210) * 60_000
   const baseUtcMs = (params.fromDate ?? new Date()).getTime()
   const localRef = new Date(baseUtcMs + offsetMs)
-
-  const currentDow = localRef.getUTCDay()
-  let daysUntil = (targetDow - currentDow + 7) % 7
-
-  const firstLocalMs = Date.UTC(
-    localRef.getUTCFullYear(),
-    localRef.getUTCMonth(),
-    localRef.getUTCDate() + daysUntil,
-    hour,
-    minute,
-    0,
-    0,
-  )
-
-  if (firstLocalMs <= localRef.getTime()) {
-    daysUntil += 7
-  }
+  const localRefMs = localRef.getTime()
 
   const sessions: GeneratedTermSession[] = []
-  for (let i = 0; i < totalSessions; i += 1) {
+  let firstMatchDayOffset: number | null = null
+  const maxScanDays = 52 * 14 + 14
+
+  for (let dayOffset = 0; dayOffset <= maxScanDays && sessions.length < totalSessions; dayOffset += 1) {
     const sessionLocalMs = Date.UTC(
       localRef.getUTCFullYear(),
       localRef.getUTCMonth(),
-      localRef.getUTCDate() + daysUntil + i * 7,
+      localRef.getUTCDate() + dayOffset,
       hour,
       minute,
       0,
       0,
     )
+    if (sessionLocalMs <= localRefMs) continue
+
+    const dow = new Date(sessionLocalMs).getUTCDay()
+    if (!targetDows.has(dow)) continue
+
+    if (firstMatchDayOffset === null) {
+      firstMatchDayOffset = dayOffset
+    }
+
+    const cycleWeekIndex = Math.floor((dayOffset - firstMatchDayOffset) / 7)
+    if (alternatingWeeks && cycleWeekIndex % 2 === 1) {
+      continue
+    }
+
     const startUtcMs = sessionLocalMs - offsetMs
     const endUtcMs = startUtcMs + durationMinutes * 60_000
     sessions.push({
-      session_number: i + 1,
+      session_number: sessions.length + 1,
       start_at: new Date(startUtcMs).toISOString(),
       end_at: new Date(endUtcMs).toISOString(),
     })

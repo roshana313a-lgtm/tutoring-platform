@@ -233,7 +233,7 @@ function toggleUserMenu(): void {
 }
 
 async function loadNotifications(): Promise<void> {
-  if (!auth.token && !auth.user) return
+  if (!auth.token) return
   try {
     const data = await fetchNotifications()
     if (Array.isArray(data)) {
@@ -527,6 +527,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .dashboard-layout {
   min-height: 100vh;
+  overflow-x: clip;
   background:
     radial-gradient(circle at top left, rgba(31, 111, 92, 0.06), transparent 44%),
     linear-gradient(180deg, var(--bg) 0%, #edf2ef 100%);
@@ -535,24 +536,18 @@ onBeforeUnmount(() => {
 .sidebar {
   position: fixed;
   top: 0;
-  right: 0;
+  inset-inline-start: 0;
   z-index: 20;
   display: flex;
   flex-direction: column;
   gap: 24px;
   width: 268px;
   height: 100vh;
+  overflow-y: auto;
   padding: 24px 18px;
   background: var(--card-bg);
-  border-left: 1px solid var(--primary-border);
+  border-inline-end: 1px solid var(--primary-border);
   box-shadow: var(--shadow);
-}
-
-html[dir='ltr'] .sidebar {
-  right: auto;
-  left: 0;
-  border-left: 0;
-  border-right: 1px solid var(--primary-border);
 }
 
 .sidebar-brand {
@@ -614,13 +609,17 @@ html[dir='ltr'] .sidebar {
   transform: translateX(-2px);
 }
 
+html[dir='ltr'] .sidebar-link:hover {
+  transform: translateX(2px);
+}
+
 .sidebar-link::before {
   position: absolute;
   top: 50%;
-  right: 5px;
+  inset-inline-start: 5px;
   width: 4px;
   height: 22px;
-  border-radius: 999px;
+  border-radius: 4px;
   background: var(--primary);
   content: '';
   opacity: 0;
@@ -674,12 +673,8 @@ html[dir='ltr'] .sidebar {
 
 .dashboard-shell {
   min-height: 100vh;
-  margin-right: 268px;
-}
-
-html[dir='ltr'] .dashboard-shell {
-  margin-right: 0;
-  margin-left: 268px;
+  min-width: 0;
+  margin-inline-start: 268px;
 }
 
 .topbar {
@@ -712,6 +707,7 @@ html[dir='ltr'] .dashboard-shell {
   display: flex;
   align-items: center;
   gap: 12px;
+  min-width: 0;
 }
 
 .topbar-logo {
@@ -747,6 +743,8 @@ h1 {
 .topbar-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  max-width: 100%;
   gap: 10px;
 }
 
@@ -763,7 +761,7 @@ h1 {
   width: min(260px, 26vw);
   padding: 8px 12px;
   border: 1px solid var(--primary-border);
-  border-radius: 999px;
+  border-radius: 10px;
   background: var(--card-bg);
   color: var(--text-muted);
   box-shadow: 0 4px 12px -6px rgba(31, 111, 92, 0.16);
@@ -826,13 +824,13 @@ h1 {
 .notif-badge {
   position: absolute;
   top: -3px;
-  right: -3px;
+  inset-inline-end: -3px;
   display: grid;
   place-items: center;
   min-width: 18px;
   height: 18px;
   padding: 0 4px;
-  border-radius: 999px;
+  border-radius: 6px;
   background: var(--error);
   color: #fff;
   font-size: 10px;
@@ -842,19 +840,15 @@ h1 {
 .popover {
   position: absolute;
   top: calc(100% + 8px);
-  left: 0;
+  inset-inline-end: 0;
   z-index: 40;
   min-width: 240px;
+  max-width: calc(100vw - 24px);
   padding: 10px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--card-bg);
   box-shadow: 0 14px 32px rgba(0, 0, 0, 0.12);
-}
-
-html[dir='ltr'] .popover {
-  left: auto;
-  right: 0;
 }
 
 .search-popover {
@@ -970,12 +964,8 @@ html[dir='ltr'] .popover {
   border: 0;
   border-radius: 8px;
   background: transparent;
-  text-align: right;
+  text-align: start;
   cursor: pointer;
-}
-
-html[dir='ltr'] .notif-button {
-  text-align: left;
 }
 
 .notif-button:hover {
@@ -1005,7 +995,7 @@ html[dir='ltr'] .notif-button {
   gap: 6px;
   padding: 6px 10px;
   border: 1px solid var(--primary-border);
-  border-radius: 999px;
+  border-radius: 10px;
   background: var(--card-bg);
   color: var(--primary);
   box-shadow: 0 4px 12px -6px rgba(31, 111, 92, 0.14);
@@ -1026,9 +1016,10 @@ html[dir='ltr'] .notif-button {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 5px 12px 5px 6px;
+  padding-block: 5px;
+  padding-inline: 12px 6px;
   border: 1px solid var(--primary-border);
-  border-radius: 999px;
+  border-radius: 12px;
   background: var(--card-bg);
   color: var(--text);
   box-shadow: 0 6px 16px -6px rgba(31, 111, 92, 0.22);
@@ -1067,7 +1058,7 @@ html[dir='ltr'] .notif-button {
   display: flex;
   flex-direction: column;
   line-height: 1.25;
-  text-align: right;
+  text-align: start;
 }
 
 .user-name {
@@ -1138,9 +1129,8 @@ html[dir='ltr'] .notif-button {
     width: 100%;
     height: auto;
     padding: 18px;
-    border-left: 0;
-    border-right: 0;
-    border-bottom: 1px solid var(--border);
+    border-inline-end: 0;
+    border-block-end: 1px solid var(--border);
   }
 
   .sidebar-nav {
@@ -1158,13 +1148,17 @@ html[dir='ltr'] .notif-button {
   }
 
   .dashboard-shell {
-    margin-right: 0;
-    margin-left: 0;
+    margin-inline-start: 0;
   }
 
   .topbar {
     flex-wrap: wrap;
     padding: 16px 18px;
+  }
+
+  .topbar-actions {
+    width: 100%;
+    justify-content: flex-end;
   }
 
   .search-wrapper {
@@ -1187,9 +1181,13 @@ html[dir='ltr'] .notif-button {
   }
 
   .user-meta,
-  .chevron,
-  .logout-button {
+  .chevron {
     display: none;
+  }
+
+  .logout-button {
+    padding: 7px 10px;
+    font-size: var(--font-size-xs);
   }
 }
 </style>

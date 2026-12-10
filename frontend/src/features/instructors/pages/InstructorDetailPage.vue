@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import {
+  ArrowLeft,
   ArrowRight,
   CalendarDays,
   CalendarPlus,
@@ -20,7 +21,7 @@ import {
 } from 'lucide-vue-next'
 
 import { resolveMediaUrl } from '../../../shared/api/media'
-import { formatDate, formatNumber } from '../../../i18n/format'
+import { formatDate, formatNumber, localizeLanguage } from '../../../i18n/format'
 import { ApiError } from '../../../shared/api/http'
 import { useToast } from '../../../shared/ui/useToast'
 import { useAuthStore } from '../../auth/stores/useAuthStore'
@@ -325,7 +326,7 @@ watch(instructorId, () => {
 <template>
   <section class="detail-page" data-test="instructor-detail">
     <RouterLink :to="{ name: 'dashboard-student-discover' }" class="back-link">
-      <ArrowRight :size="16" aria-hidden="true" />
+      <component :is="locale === 'en' ? ArrowLeft : ArrowRight" :size="16" aria-hidden="true" />
       {{ t('instructors.profile.back') }}
     </RouterLink>
 
@@ -400,7 +401,7 @@ watch(instructorId, () => {
                 class="chip"
                 data-test="profile-language"
               >
-                {{ language }}
+                {{ localizeLanguage(language, t) }}
               </li>
               <li v-if="profile.teaching_languages.length === 0" class="chip chip-muted">
                 {{ t('instructors.discovery.noLanguage') }}
@@ -815,7 +816,8 @@ watch(instructorId, () => {
   align-items: center;
   gap: 20px;
   padding: 26px 28px;
-  background: linear-gradient(135deg, var(--card-bg) 0%, var(--primary-light) 180%);
+  border: 1px solid var(--primary-border);
+  background: var(--primary-surface);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow);
 }
@@ -870,7 +872,7 @@ watch(instructorId, () => {
   gap: 6px;
   padding: 5px 12px;
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: 8px;
   background: var(--card-bg);
   color: var(--text-muted);
   font-size: var(--font-size-xs);
@@ -992,7 +994,7 @@ watch(instructorId, () => {
 
 .chip {
   padding: 4px 12px;
-  border-radius: 999px;
+  border-radius: 8px;
   background: var(--primary-light);
   color: var(--primary);
   font-size: var(--font-size-xs);
@@ -1320,7 +1322,7 @@ watch(instructorId, () => {
 
 .term-sessions-pill {
   padding: 3px 10px;
-  border-radius: 999px;
+  border-radius: 8px;
   background: var(--card-bg);
   color: var(--primary);
   border: 1px solid rgba(31, 111, 92, 0.25);

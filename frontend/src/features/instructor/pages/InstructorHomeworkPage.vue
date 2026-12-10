@@ -81,6 +81,30 @@ const tplSaving = ref(false)
 
 const languageChoices = ['english', 'german', 'french', 'arabic', 'turkish', 'spanish', 'italian']
 
+const LEGACY_LANGUAGE_MAP: Record<string, string> = {
+  انگلیسی: 'english',
+  آلمانی: 'german',
+  فرانسوی: 'french',
+  عربی: 'arabic',
+  'ترکی استانبولی': 'turkish',
+  ترکی: 'turkish',
+  اسپانیایی: 'spanish',
+  ایتالیایی: 'italian',
+}
+
+function normalizeLanguageCode(raw?: string | null): string {
+  if (!raw) return 'english'
+  const trimmed = raw.trim()
+  const lower = trimmed.toLowerCase()
+  if (languageChoices.includes(lower)) return lower
+  return LEGACY_LANGUAGE_MAP[trimmed] ?? trimmed
+}
+
+function formatLanguage(raw?: string | null): string {
+  const code = normalizeLanguageCode(raw)
+  return languageChoices.includes(code) ? t(`profile.languageOptions.${code}`) : raw || '—'
+}
+
 const filteredHomework = computed(() => {
   if (inboxTab.value === 'all') return homeworkList.value
   if (inboxTab.value === 'needs_grading') {
@@ -163,7 +187,7 @@ function applyTemplate(templateId: string): void {
   const tpl = templates.value.find((item) => item.id === templateId)
   if (!tpl) return
   formTitle.value = tpl.title
-  formLanguage.value = tpl.language
+  formLanguage.value = normalizeLanguageCode(tpl.language)
   formMaxGrade.value = tpl.max_grade
   formInstructions.value = tpl.rubric_notes
     ? `${tpl.instructions}\n\n${tpl.rubric_notes}`
@@ -380,7 +404,7 @@ onMounted(() => {
               </span>
             </div>
             <p class="hw-list-meta">
-              {{ hw.student_name }} · {{ t(`profile.languageOptions.${hw.language}`) }}
+              {{ hw.student_name }} · {{ formatLanguage(hw.language) }}
             </p>
             <p class="hw-list-due">
               {{ t('student.homework.dueAt', { date: formatDate(hw.due_at, locale) }) }}
@@ -678,7 +702,7 @@ onMounted(() => {
         <article v-for="tpl in templates" :key="tpl.id" class="tpl-card" data-test="template-card">
           <div class="tpl-head">
             <strong>{{ tpl.title }}</strong>
-            <span class="status-badge">{{ t(`profile.languageOptions.${tpl.language}`) }}</span>
+            <span class="status-badge">{{ formatLanguage(tpl.language) }}</span>
           </div>
           <p class="tpl-body">{{ tpl.instructions }}</p>
           <p v-if="tpl.rubric_notes" class="tpl-rubric">{{ tpl.rubric_notes }}</p>
@@ -850,7 +874,7 @@ onMounted(() => {
 
 .status-badge {
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: 8px;
   background: var(--bg);
   color: var(--text-muted);
   font-size: 0.72rem;
@@ -901,7 +925,7 @@ onMounted(() => {
 
 .grade-pill {
   padding: 5px 12px;
-  border-radius: 999px;
+  border-radius: 8px;
   background: var(--primary-light);
   color: var(--primary);
   font-size: var(--font-size-xs);
@@ -932,7 +956,7 @@ onMounted(() => {
   gap: 5px;
   align-self: flex-start;
   padding: 4px 10px;
-  border-radius: 999px;
+  border-radius: 8px;
   background: var(--card-bg);
   border: 1px solid var(--border);
   font-size: var(--font-size-xs);

@@ -30,3 +30,41 @@ export function formatToday(locale: AppLocale | string): string {
     month: 'long',
   }).format(new Date())
 }
+
+const KNOWN_LANGUAGE_CODES = [
+  'english',
+  'german',
+  'french',
+  'arabic',
+  'turkish',
+  'spanish',
+  'italian',
+] as const
+
+const LEGACY_LANGUAGE_MAP: Record<string, string> = {
+  انگلیسی: 'english',
+  آلمانی: 'german',
+  فرانسوی: 'french',
+  عربی: 'arabic',
+  'ترکی استانبولی': 'turkish',
+  ترکی: 'turkish',
+  اسپانیایی: 'spanish',
+  ایتالیایی: 'italian',
+}
+
+export function normalizeLanguageCode(raw?: string | null): string {
+  if (!raw) return ''
+  const trimmed = raw.trim()
+  const lower = trimmed.toLowerCase()
+  if ((KNOWN_LANGUAGE_CODES as readonly string[]).includes(lower)) return lower
+  return LEGACY_LANGUAGE_MAP[trimmed] ?? trimmed
+}
+
+export function localizeLanguage(raw: string, t: (key: string) => string): string {
+  const code = normalizeLanguageCode(raw)
+  if ((KNOWN_LANGUAGE_CODES as readonly string[]).includes(code)) {
+    return t(`profile.languageOptions.${code}`)
+  }
+  return raw
+}
+

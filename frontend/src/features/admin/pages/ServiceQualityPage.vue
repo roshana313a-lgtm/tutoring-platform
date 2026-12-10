@@ -158,7 +158,7 @@ async function selectTab(tab: QualityTab): Promise<void> {
     }
     tabLoaded[tab] = true
   } catch {
-    tabError.value = 'بارگذاری اطلاعات این بخش ناموفق بود.'
+    tabError.value = t('admin.quality.loadTabError')
   } finally {
     tabLoading.value = false
   }
@@ -169,7 +169,7 @@ function openAttendanceModal(booking: AdminBookingItem): void {
   attendanceForm.attendance =
     booking.attendance === 'pending' ? 'present' : booking.attendance
   attendanceForm.reason = booking.attendance_dispute_reason
-    ? `بررسی اعتراض زبان‌آموز: ${booking.attendance_dispute_reason}`
+    ? t('admin.quality.attendanceCorrectionPrefix', { reason: booking.attendance_dispute_reason })
     : ''
 }
 
@@ -184,9 +184,9 @@ async function submitAttendanceCorrection(): Promise<void> {
     )
     bookings.value = bookings.value.map((b) => (b.id === updated.id ? updated : b))
     attendanceModalBooking.value = null
-    toast.success('حضور و غیاب اصلاح و در تاریخچه ممیزی ثبت شد.')
+    toast.success(t('admin.quality.attendanceUpdatedToast'))
   } catch {
-    toast.error('اصلاح حضور و غیاب ناموفق بود.')
+    toast.error(t('admin.quality.attendanceUpdateErrorToast'))
   } finally {
     bookingBusy.value = false
   }
@@ -204,9 +204,9 @@ async function submitAdminCancel(): Promise<void> {
     const updated = await cancelBookingByAdmin(cancelModalBooking.value.id, cancelReason.value.trim())
     bookings.value = bookings.value.map((b) => (b.id === updated.id ? updated : b))
     cancelModalBooking.value = null
-    toast.success('جلسه توسط مدیر لغو و زمان مدرس آزاد شد.')
+    toast.success(t('admin.quality.adminCancelledToast'))
   } catch {
-    toast.error('لغو جلسه ناموفق بود.')
+    toast.error(t('admin.quality.adminCancelErrorToast'))
   } finally {
     bookingBusy.value = false
   }
@@ -220,7 +220,7 @@ function openModerationModal(
   moderationForm.moderation_status = targetStatus
   moderationForm.reason =
     review.moderation_request?.reason
-      ? `بررسی درخواست مدرس: ${review.moderation_request.reason}`
+      ? t('admin.quality.reviewRequestPrefix', { reason: review.moderation_request.reason })
       : ''
 }
 
@@ -236,9 +236,9 @@ async function submitReviewModeration(): Promise<void> {
     reviews.value = await fetchAdminReviews()
     quality.value = await fetchServiceQuality()
     moderatingReview.value = null
-    toast.success('وضعیت انتشار نظر به‌روزرسانی شد.')
+    toast.success(t('admin.quality.moderationSavedToast'))
   } catch {
-    toast.error('ثبت تصمیم بازبینی نظر ناموفق بود.')
+    toast.error(t('admin.quality.moderationErrorToast'))
   } finally {
     reviewBusy.value = false
   }
@@ -247,9 +247,9 @@ async function submitReviewModeration(): Promise<void> {
 async function handleCsvExport(kind: 'users' | 'bookings' | 'audit' | 'revenue'): Promise<void> {
   try {
     await downloadAdminCsv(kind)
-    toast.success('فایل خروجی CSV با موفقیت آماده و دانلود شد.')
+    toast.success(t('admin.quality.csvExportedToast'))
   } catch {
-    toast.error('دانلود خروجی CSV ناموفق بود.')
+    toast.error(t('admin.quality.csvExportErrorToast'))
   }
 }
 
@@ -316,7 +316,7 @@ onBeforeUnmount(() => {
           @click="selectTab('bookings')"
         >
           <CalendarDays :size="15" />
-          نظارت بر کلاس‌ها و حضور و غیاب
+          {{ t('admin.quality.tabs.bookings') }}
         </button>
         <button
           type="button"
@@ -326,7 +326,7 @@ onBeforeUnmount(() => {
           @click="selectTab('reviews')"
         >
           <MessageSquareWarning :size="15" />
-          بازبینی نظرات و امتیازها
+          {{ t('admin.quality.tabs.reviews') }}
         </button>
         <button
           type="button"
@@ -336,7 +336,7 @@ onBeforeUnmount(() => {
           @click="selectTab('analytics')"
         >
           <BarChart3 :size="15" />
-          گزارش جامع مالی و خروجی CSV
+          {{ t('admin.quality.tabs.analytics') }}
         </button>
         <button
           type="button"
@@ -346,7 +346,7 @@ onBeforeUnmount(() => {
           @click="selectTab('health')"
         >
           <Activity :size="15" />
-          سلامت سیستم و صف‌ها
+          {{ t('admin.quality.tabs.health') }}
         </button>
       </div>
 
@@ -361,33 +361,33 @@ onBeforeUnmount(() => {
         <div class="subbar">
           <div class="subbar-left">
             <select v-model="bookingFilter" class="select-control" data-test="bookings-filter">
-              <option value="all">همه جلسات</option>
-              <option value="disputed">دارای اعتراض حضور و غیاب</option>
-              <option value="completed">تکمیل‌شده</option>
-              <option value="upcoming">پیش‌رو</option>
+              <option value="all">{{ t('admin.quality.bookingsPanel.filterAll') }}</option>
+              <option value="disputed">{{ t('admin.quality.bookingsPanel.filterDisputed') }}</option>
+              <option value="completed">{{ t('admin.quality.bookingsPanel.filterCompleted') }}</option>
+              <option value="upcoming">{{ t('admin.quality.bookingsPanel.filterUpcoming') }}</option>
             </select>
           </div>
           <button type="button" class="action" data-test="load-bookings-btn" @click="selectTab('bookings')">
-            بروزرسانی لیست کلاس‌ها
+            {{ t('admin.quality.bookingsPanel.refreshBtn') }}
           </button>
         </div>
 
         <p v-if="!tabLoaded.bookings" class="muted-prompt">
-          برای مشاهده و اصلاح وضعیت کلاس‌ها و حضور و غیاب، روی دکمه «بروزرسانی لیست کلاس‌ها» یا تب بالا کلیک کنید.
+          {{ t('admin.quality.bookingsPanel.promptLoad') }}
         </p>
         <p v-else-if="filteredBookings.length === 0" class="muted-prompt">
-          جلسه‌ای مطابق این فیلتر یافت نشد.
+          {{ t('admin.quality.bookingsPanel.empty') }}
         </p>
         <div v-else class="table-scroll">
           <table class="data-table">
             <thead>
               <tr>
-                <th>زبان‌آموز</th>
-                <th>مدرس</th>
-                <th>زمان جلسه</th>
-                <th>وضعیت رزرو</th>
-                <th>حضور و غیاب</th>
-                <th>اقدام</th>
+                <th>{{ t('admin.quality.bookingsPanel.colStudent') }}</th>
+                <th>{{ t('admin.quality.bookingsPanel.colInstructor') }}</th>
+                <th>{{ t('admin.quality.bookingsPanel.colTime') }}</th>
+                <th>{{ t('admin.quality.bookingsPanel.colStatus') }}</th>
+                <th>{{ t('admin.quality.bookingsPanel.colAttendance') }}</th>
+                <th>{{ t('admin.quality.bookingsPanel.colAction') }}</th>
               </tr>
             </thead>
             <tbody>
@@ -399,7 +399,7 @@ onBeforeUnmount(() => {
                 <td>
                   <span class="att-badge">{{ t(`student.classes.attendance.${b.attendance}`) }}</span>
                   <div v-if="b.attendance_dispute_reason" class="dispute-note">
-                    اعتراض: {{ b.attendance_dispute_reason }}
+                    {{ t('admin.quality.bookingsPanel.disputePrefix', { reason: b.attendance_dispute_reason }) }}
                   </div>
                 </td>
                 <td>
@@ -410,7 +410,7 @@ onBeforeUnmount(() => {
                       data-test="correct-attendance-btn"
                       @click="openAttendanceModal(b)"
                     >
-                      اصلاح حضور
+                      {{ t('admin.quality.bookingsPanel.correctBtn') }}
                     </button>
                     <button
                       v-if="b.status === 'confirmed' || b.status === 'rescheduled'"
@@ -419,7 +419,7 @@ onBeforeUnmount(() => {
                       data-test="admin-cancel-booking-btn"
                       @click="openCancelModal(b)"
                     >
-                      لغو مدیر
+                      {{ t('admin.quality.bookingsPanel.cancelBtn') }}
                     </button>
                     <button
                       type="button"
@@ -428,7 +428,7 @@ onBeforeUnmount(() => {
                       @click="historyModalBooking = b"
                     >
                       <History :size="13" />
-                      تاریخچه ({{ b.history.length }})
+                      {{ t('admin.quality.bookingsPanel.historyBtn', { count: formatNumber(b.history.length, locale) }) }}
                     </button>
                   </div>
                 </td>
@@ -440,13 +440,17 @@ onBeforeUnmount(() => {
 
       <!-- Tab: Review Moderation -->
       <div v-else-if="activeTab === 'reviews'" class="tab-content" data-test="reviews-moderation-panel">
-        <p v-if="reviews.length === 0" class="muted-prompt">هنوز نظری ثبت نشده است.</p>
+        <p v-if="reviews.length === 0" class="muted-prompt">{{ t('admin.quality.reviewsPanel.empty') }}</p>
         <div v-else class="review-list">
           <article v-for="rev in reviews" :key="rev.id" class="review-card" data-test="admin-review-row">
             <div class="review-head">
               <div>
-                <strong>{{ rev.student_name }}</strong> درباره <strong>{{ rev.instructor_name }}</strong>
-                <span class="rating-pill tabular">★ {{ rev.rating }} / 5</span>
+                <strong>{{ rev.student_name }}</strong>
+                {{ t('admin.quality.reviewsPanel.aboutConnector') }}
+                <strong>{{ rev.instructor_name }}</strong>
+                <span class="rating-pill tabular">
+                  ★ {{ formatNumber(rev.rating, locale) }} / {{ formatNumber(5, locale) }}
+                </span>
               </div>
               <span class="mod-chip" :class="`mod-${rev.moderation_status}`">
                 {{ t(`admin.quality.modStatus.${rev.moderation_status}`) }}
@@ -454,10 +458,15 @@ onBeforeUnmount(() => {
             </div>
             <p class="review-comment">{{ rev.comment }}</p>
             <p v-if="rev.moderation_request" class="dispute-note">
-              درخواست بازبینی مدرس ({{ t(`admin.quality.modStatus.${rev.moderation_request.status}`) }}): {{ rev.moderation_request.reason }}
+              {{
+                t('admin.quality.reviewsPanel.moderationRequestLabel', {
+                  status: t(`admin.quality.modStatus.${rev.moderation_request.status}`),
+                  reason: rev.moderation_request.reason,
+                })
+              }}
             </p>
             <p v-if="rev.moderation_reason" class="muted-small">
-              دلیل تصمیم مدیر: {{ rev.moderation_reason }}
+              {{ t('admin.quality.reviewsPanel.adminReasonLabel', { reason: rev.moderation_reason }) }}
             </p>
             <div class="row-actions">
               <button
@@ -466,7 +475,7 @@ onBeforeUnmount(() => {
                 data-test="moderate-publish"
                 @click="openModerationModal(rev, 'published')"
               >
-                انتشار
+                {{ t('admin.quality.reviewsPanel.publishBtn') }}
               </button>
               <button
                 type="button"
@@ -474,7 +483,7 @@ onBeforeUnmount(() => {
                 data-test="moderate-hide"
                 @click="openModerationModal(rev, 'hidden')"
               >
-                مخفی‌سازی
+                {{ t('admin.quality.reviewsPanel.hideBtn') }}
               </button>
               <button
                 type="button"
@@ -482,7 +491,7 @@ onBeforeUnmount(() => {
                 data-test="moderate-reject"
                 @click="openModerationModal(rev, 'rejected')"
               >
-                رد نظر
+                {{ t('admin.quality.reviewsPanel.rejectBtn') }}
               </button>
             </div>
           </article>
@@ -493,46 +502,52 @@ onBeforeUnmount(() => {
       <div v-else-if="activeTab === 'analytics' && analyticsSummary" class="tab-content" data-test="analytics-summary-panel">
         <div class="summary-grid">
           <div class="summary-box">
-            <span>درآمد ناخالص جلسات تکمیل‌شده</span>
+            <span>{{ t('admin.quality.analyticsPanel.grossRevenue') }}</span>
             <strong class="tabular">
               {{ formatNumber(analyticsSummary.revenue.gross_revenue, locale) }} {{ analyticsSummary.revenue.currency }}
             </strong>
           </div>
           <div class="summary-box">
-            <span>سهم کمیسیون مؤسسه ({{ analyticsSummary.revenue.commission_rate }}٪)</span>
+            <span>
+              {{
+                t('admin.quality.analyticsPanel.commissionShare', {
+                  rate: formatNumber(analyticsSummary.revenue.commission_rate, locale),
+                })
+              }}
+            </span>
             <strong class="tabular">
               {{ formatNumber(analyticsSummary.revenue.commission_revenue, locale) }} {{ analyticsSummary.revenue.currency }}
             </strong>
           </div>
           <div class="summary-box">
-            <span>خالص تسویه مدرسان</span>
+            <span>{{ t('admin.quality.analyticsPanel.netPayouts') }}</span>
             <strong class="tabular">
               {{ formatNumber(analyticsSummary.revenue.net_instructor_payouts, locale) }} {{ analyticsSummary.revenue.currency }}
             </strong>
           </div>
           <div class="summary-box">
-            <span>جلسات دارای اعتراض حضور</span>
+            <span>{{ t('admin.quality.analyticsPanel.disputedSessions') }}</span>
             <strong class="tabular">{{ formatNumber(analyticsSummary.bookings.disputed_attendance, locale) }}</strong>
           </div>
         </div>
 
         <div class="export-bar">
-          <span class="export-title">خروجی‌های CSV ایمن (UTF-8 BOM):</span>
+          <span class="export-title">{{ t('admin.quality.analyticsPanel.exportTitle') }}</span>
           <button type="button" class="action" data-test="export-users-csv" @click="handleCsvExport('users')">
             <Download :size="14" />
-            کاربران
+            {{ t('admin.quality.analyticsPanel.exportUsers') }}
           </button>
           <button type="button" class="action" data-test="export-bookings-csv" @click="handleCsvExport('bookings')">
             <Download :size="14" />
-            کلاس‌ها
+            {{ t('admin.quality.analyticsPanel.exportBookings') }}
           </button>
           <button type="button" class="action" data-test="export-revenue-csv" @click="handleCsvExport('revenue')">
             <Download :size="14" />
-            درآمد و کمیسیون
+            {{ t('admin.quality.analyticsPanel.exportRevenue') }}
           </button>
           <button type="button" class="action" data-test="export-audit-csv" @click="handleCsvExport('audit')">
             <Download :size="14" />
-            گزارش ممیزی
+            {{ t('admin.quality.analyticsPanel.exportAudit') }}
           </button>
         </div>
       </div>
@@ -541,27 +556,39 @@ onBeforeUnmount(() => {
       <div v-else-if="activeTab === 'health' && healthDiagnostics" class="tab-content" data-test="health-diagnostics-panel">
         <div class="summary-grid">
           <div class="summary-box">
-            <span>وضعیت سرویس</span>
+            <span>{{ t('admin.quality.healthPanel.serviceStatus') }}</span>
             <strong>
               {{ t(`admin.quality.healthStatus.${healthDiagnostics.status === 'ok' ? 'ok' : 'degraded'}`) }}
               ({{ formatNumber(healthDiagnostics.uptime_seconds, locale) }}s)
             </strong>
           </div>
           <div class="summary-box">
-            <span>تنظیمات SMTP</span>
-            <strong>{{ healthDiagnostics.smtp_configured ? 'پیکربندی شده' : 'ناقص' }}</strong>
+            <span>{{ t('admin.quality.healthPanel.smtpConfig') }}</span>
+            <strong>
+              {{
+                healthDiagnostics.smtp_configured
+                  ? t('admin.quality.healthPanel.smtpConfigured')
+                  : t('admin.quality.healthPanel.smtpIncomplete')
+              }}
+            </strong>
           </div>
           <div class="summary-box">
-            <span>درگاه پرداخت</span>
+            <span>{{ t('admin.quality.healthPanel.paymentGateway') }}</span>
             <strong>
               {{ healthDiagnostics.payment_provider }}
               ({{ t(healthDiagnostics.payment_sandbox_mode ? 'admin.quality.healthStatus.sandbox' : 'admin.quality.healthStatus.live') }})
             </strong>
           </div>
           <div class="summary-box">
-            <span>صف بررسی‌های باز</span>
+            <span>{{ t('admin.quality.healthPanel.openQueues') }}</span>
             <strong class="tabular">
-              {{ healthDiagnostics.pending_instructors }} مدرس / {{ healthDiagnostics.open_complaints }} تیکت / {{ healthDiagnostics.pending_moderation }} نظر
+              {{
+                t('admin.quality.healthPanel.queueSummary', {
+                  instructors: formatNumber(healthDiagnostics.pending_instructors, locale),
+                  complaints: formatNumber(healthDiagnostics.open_complaints, locale),
+                  moderation: formatNumber(healthDiagnostics.pending_moderation, locale),
+                })
+              }}
             </strong>
           </div>
         </div>
@@ -572,7 +599,7 @@ onBeforeUnmount(() => {
     <div v-if="attendanceModalBooking" class="modal-backdrop" role="dialog" aria-modal="true" data-test="attendance-modal">
       <form class="modal-card" @submit.prevent="submitAttendanceCorrection">
         <header class="modal-head">
-          <h3>اصلاح وضعیت حضور و غیاب</h3>
+          <h3>{{ t('admin.quality.modals.attendanceTitle') }}</h3>
           <button
             type="button"
             class="close-btn"
@@ -586,22 +613,22 @@ onBeforeUnmount(() => {
           {{ attendanceModalBooking.student_name }} — {{ attendanceModalBooking.instructor_name }}
         </p>
         <label class="field">
-          <span>وضعیت جدید</span>
+          <span>{{ t('admin.quality.modals.newStatus') }}</span>
           <select v-model="attendanceForm.attendance" data-test="attendance-select">
-            <option value="present">حاضر</option>
-            <option value="late">با تأخیر</option>
-            <option value="absent">غایب</option>
-            <option value="excused">غیبت موجه</option>
+            <option value="present">{{ t('student.classes.attendance.present') }}</option>
+            <option value="late">{{ t('student.classes.attendance.late') }}</option>
+            <option value="absent">{{ t('student.classes.attendance.absent') }}</option>
+            <option value="excused">{{ t('student.classes.attendance.excused') }}</option>
           </select>
         </label>
         <label class="field">
-          <span>دلیل اصلاح (اجباری و ثبت در Audit Log)</span>
+          <span>{{ t('admin.quality.modals.correctionReason') }}</span>
           <textarea v-model="attendanceForm.reason" required minlength="3" rows="3" data-test="attendance-reason" />
         </label>
         <div class="modal-actions">
-          <button type="button" class="action" @click="attendanceModalBooking = null">انصراف</button>
+          <button type="button" class="action" @click="attendanceModalBooking = null">{{ t('common.cancel') }}</button>
           <button type="submit" class="action approve" :disabled="bookingBusy" data-test="attendance-submit">
-            ثبت اصلاحیه
+            {{ t('admin.quality.modals.submitCorrection') }}
           </button>
         </div>
       </form>
@@ -611,7 +638,7 @@ onBeforeUnmount(() => {
     <div v-if="cancelModalBooking" class="modal-backdrop" role="dialog" aria-modal="true" data-test="admin-cancel-modal">
       <form class="modal-card" @submit.prevent="submitAdminCancel">
         <header class="modal-head">
-          <h3>لغو جلسه توسط مدیر</h3>
+          <h3>{{ t('admin.quality.modals.cancelTitle') }}</h3>
           <button
             type="button"
             class="close-btn"
@@ -622,13 +649,13 @@ onBeforeUnmount(() => {
           </button>
         </header>
         <label class="field">
-          <span>دلیل لغو (به زبان‌آموز و مدرس ارسال می‌شود)</span>
+          <span>{{ t('admin.quality.modals.cancelReasonLabel') }}</span>
           <textarea v-model="cancelReason" required minlength="3" rows="3" data-test="admin-cancel-reason" />
         </label>
         <div class="modal-actions">
-          <button type="button" class="action" @click="cancelModalBooking = null">انصراف</button>
+          <button type="button" class="action" @click="cancelModalBooking = null">{{ t('common.cancel') }}</button>
           <button type="submit" class="action danger" :disabled="bookingBusy" data-test="admin-cancel-submit">
-            تأیید لغو جلسه
+            {{ t('admin.quality.modals.confirmCancel') }}
           </button>
         </div>
       </form>
@@ -638,7 +665,7 @@ onBeforeUnmount(() => {
     <div v-if="historyModalBooking" class="modal-backdrop" role="dialog" aria-modal="true" data-test="booking-history-modal">
       <div class="modal-card">
         <header class="modal-head">
-          <h3>تاریخچه تغییرات جلسه</h3>
+          <h3>{{ t('admin.quality.modals.historyTitle') }}</h3>
           <button
             type="button"
             class="close-btn"
@@ -648,7 +675,7 @@ onBeforeUnmount(() => {
             <X :size="16" />
           </button>
         </header>
-        <p v-if="!historyModalBooking.history.length" class="muted-small">تغییری ثبت نشده است.</p>
+        <p v-if="!historyModalBooking.history.length" class="muted-small">{{ t('admin.quality.modals.historyEmpty') }}</p>
         <ul v-else class="history-ul">
           <li v-for="entry in historyModalBooking.history" :key="entry.id">
             <strong>{{ entry.action }}</strong>: {{ entry.previous_value }} -> {{ entry.new_value }}
@@ -662,7 +689,7 @@ onBeforeUnmount(() => {
     <div v-if="moderatingReview" class="modal-backdrop" role="dialog" aria-modal="true" data-test="review-moderate-modal">
       <form class="modal-card" @submit.prevent="submitReviewModeration">
         <header class="modal-head">
-          <h3>ثبت تصمیم بازبینی نظر</h3>
+          <h3>{{ t('admin.quality.modals.moderateTitle') }}</h3>
           <button
             type="button"
             class="close-btn"
@@ -673,21 +700,21 @@ onBeforeUnmount(() => {
           </button>
         </header>
         <label class="field">
-          <span>وضعیت</span>
+          <span>{{ t('admin.quality.modals.statusLabel') }}</span>
           <select v-model="moderationForm.moderation_status" data-test="moderate-status-select">
-            <option value="published">منتشر شده (published)</option>
-            <option value="hidden">مخفی (hidden)</option>
-            <option value="rejected">رد شده (rejected)</option>
+            <option value="published">{{ t('admin.quality.modals.publishedOpt') }}</option>
+            <option value="hidden">{{ t('admin.quality.modals.hiddenOpt') }}</option>
+            <option value="rejected">{{ t('admin.quality.modals.rejectedOpt') }}</option>
           </select>
         </label>
         <label class="field">
-          <span>توضیح تصمیم (در گزارش ممیزی ثبت می‌شود)</span>
+          <span>{{ t('admin.quality.modals.decisionReasonLabel') }}</span>
           <textarea v-model="moderationForm.reason" required minlength="2" rows="3" data-test="moderate-reason" />
         </label>
         <div class="modal-actions">
-          <button type="button" class="action" @click="moderatingReview = null">انصراف</button>
+          <button type="button" class="action" @click="moderatingReview = null">{{ t('common.cancel') }}</button>
           <button type="submit" class="action approve" :disabled="reviewBusy" data-test="moderate-submit">
-            ثبت تصمیم
+            {{ t('admin.quality.modals.submitDecision') }}
           </button>
         </div>
       </form>
@@ -704,6 +731,7 @@ onBeforeUnmount(() => {
 
 .page-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
@@ -733,7 +761,7 @@ onBeforeUnmount(() => {
 
 .counter {
   padding: 6px 14px;
-  border-radius: 999px;
+  border-radius: 8px;
   background: var(--primary-light);
   color: var(--primary);
   font-size: var(--font-size-sm);
@@ -896,7 +924,7 @@ onBeforeUnmount(() => {
 .data-table {
   width: 100%;
   border-collapse: collapse;
-  text-align: right;
+  text-align: start;
 }
 
 .data-table th,
@@ -992,7 +1020,7 @@ onBeforeUnmount(() => {
 
 .mod-chip {
   padding: 2px 10px;
-  border-radius: 999px;
+  border-radius: 8px;
   font-size: 11px;
   font-weight: 700;
 }

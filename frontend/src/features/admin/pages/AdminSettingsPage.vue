@@ -47,7 +47,7 @@ import {
 } from '../api/governance'
 import { fetchSettings, saveSettings, type PlatformSettings } from '../api/settings'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const CLASS_DURATION_MIN = 1
@@ -317,7 +317,7 @@ async function switchWorkspace(ws: WorkspaceKey): Promise<void> {
       auditLogs.value = await fetchAuditLogs(auditFilters)
     }
   } catch {
-    notify('error', 'خطا در بارگذاری بخش انتخاب‌شده')
+    notify('error', t('admin.settings.messages.loadWorkspaceError'))
   } finally {
     workspaceLoading.value = false
   }
@@ -338,9 +338,9 @@ async function addTaxonomy(): Promise<void> {
     newTaxForm.code = ''
     newTaxForm.label_fa = ''
     newTaxForm.label_en = ''
-    notify('success', 'آیتم تاکسونومی جدید اضافه شد.')
+    notify('success', t('admin.settings.messages.taxAdded'))
   } catch {
-    notify('error', 'افزودن آیتم تاکسونومی ناموفق بود.')
+    notify('error', t('admin.settings.messages.taxAddError'))
   }
 }
 
@@ -348,9 +348,9 @@ async function toggleTaxonomyActive(item: TaxonomyItem): Promise<void> {
   try {
     const updated = await updateTaxonomyItem(item.id, { active: !item.active })
     taxonomyItems.value = taxonomyItems.value.map((i) => (i.id === updated.id ? updated : i))
-    notify('success', 'وضعیت آیتم تاکسونومی به‌روزرسانی شد.')
+    notify('success', t('admin.settings.messages.taxUpdated'))
   } catch {
-    notify('error', 'به‌روزرسانی آیتم ناموفق بود.')
+    notify('error', t('admin.settings.messages.taxUpdateError'))
   }
 }
 
@@ -358,9 +358,9 @@ async function removeTaxonomy(item: TaxonomyItem): Promise<void> {
   try {
     await deleteTaxonomyItem(item.id)
     taxonomyItems.value = taxonomyItems.value.filter((i) => i.id !== item.id)
-    notify('success', 'آیتم تاکسونومی حذف شد.')
+    notify('success', t('admin.settings.messages.taxDeleted'))
   } catch {
-    notify('error', 'حذف آیتم ناموفق بود.')
+    notify('error', t('admin.settings.messages.taxDeleteError'))
   }
 }
 
@@ -377,22 +377,22 @@ async function submitSmtp(): Promise<void> {
     })
     smtpConfig.value = saved
     smtpForm.password = ''
-    notify('success', 'تنظیمات SMTP به‌صورت امن و ماسک‌شده ذخیره شد.')
+    notify('success', t('admin.settings.messages.smtpSaved'))
   } catch {
-    notify('error', 'ذخیره تنظیمات SMTP ناموفق بود.')
+    notify('error', t('admin.settings.messages.smtpSaveError'))
   }
 }
 
 async function sendTestSmtp(): Promise<void> {
   if (!EMAIL_PATTERN.test(testEmailRecipient.value.trim())) {
-    notify('error', 'لطفاً یک ایمیل معتبر برای ارسال آزمایشی وارد کنید.')
+    notify('error', t('admin.settings.messages.smtpInvalidEmail'))
     return
   }
   try {
     smtpConfig.value = await testSmtpConfig(testEmailRecipient.value.trim())
-    notify('success', smtpConfig.value.last_test_status || 'تست SMTP با موفقیت انجام شد.')
+    notify('success', smtpConfig.value.last_test_status || t('admin.settings.messages.smtpTestDone'))
   } catch {
-    notify('error', 'ارسال ایمیل آزمایشی ناموفق بود.')
+    notify('error', t('admin.settings.messages.smtpTestError'))
   }
 }
 
@@ -410,9 +410,9 @@ async function submitPayment(): Promise<void> {
     paymentConfig.value = saved
     paymentForm.secret_key = ''
     paymentForm.webhook_secret = ''
-    notify('success', 'تنظیمات درگاه پرداخت با موفقیت ذخیره شد.')
+    notify('success', t('admin.settings.messages.paymentSaved'))
   } catch {
-    notify('error', 'ذخیره تنظیمات درگاه پرداخت ناموفق بود.')
+    notify('error', t('admin.settings.messages.paymentSaveError'))
   }
 }
 
@@ -424,18 +424,19 @@ async function submitTemplate(tpl: NotificationTemplate): Promise<void> {
       subject_fa: tpl.subject_fa,
       body_fa: tpl.body_fa,
     })
-    notify('success', `قالب «${tpl.title_fa}» ذخیره شد.`)
+    const title = locale.value === 'en' ? (tpl.title_en || tpl.title_fa) : tpl.title_fa
+    notify('success', t('admin.settings.messages.templateSaved', { title }))
   } catch {
-    notify('error', 'ذخیره قالب اعلان ناموفق بود.')
+    notify('error', t('admin.settings.messages.templateSaveError'))
   }
 }
 
 async function submitPolicies(): Promise<void> {
   try {
     Object.assign(policiesForm, await savePoliciesConfig({ ...policiesForm }))
-    notify('success', 'سیاست‌های نگهداری داده و رزرو ذخیره شد.')
+    notify('success', t('admin.settings.messages.policiesSaved'))
   } catch {
-    notify('error', 'ذخیره سیاست‌های نگهداری ناموفق بود.')
+    notify('error', t('admin.settings.messages.policiesSaveError'))
   }
 }
 
@@ -444,7 +445,7 @@ async function filterAuditLogs(): Promise<void> {
   try {
     auditLogs.value = await fetchAuditLogs(auditFilters)
   } catch {
-    notify('error', 'دریافت گزارش ممیزی ناموفق بود.')
+    notify('error', t('admin.settings.messages.auditLoadError'))
   } finally {
     workspaceLoading.value = false
   }
@@ -453,9 +454,9 @@ async function filterAuditLogs(): Promise<void> {
 async function exportAudit(): Promise<void> {
   try {
     await downloadAdminCsv('audit')
-    notify('success', 'خروجی CSV گزارش ممیزی آماده شد.')
+    notify('success', t('admin.settings.messages.auditExported'))
   } catch {
-    notify('error', 'دانلود خروجی ممیزی ناموفق بود.')
+    notify('error', t('admin.settings.messages.auditExportError'))
   }
 }
 
@@ -475,7 +476,7 @@ onMounted(load)
       </span>
     </header>
 
-    <nav class="workspace-nav" aria-label="بخش‌های پیکربندی">
+    <nav class="workspace-nav" :aria-label="t('admin.settings.workspaceNavAria')">
       <button
         v-for="ws in workspaces"
         :key="ws.key"
@@ -689,19 +690,36 @@ onMounted(load)
 
     <!-- Workspace: Taxonomy CRUD -->
     <div v-else-if="activeWorkspace === 'taxonomy'" class="panel" data-test="taxonomy-panel">
-      <h3>مدیریت تاکسونومی (زبان‌ها، سطوح آموزشی و موضوعات)</h3>
+      <h3>{{ t('admin.settings.taxonomyPanel.title') }}</h3>
       <form class="inline-grid" @submit.prevent="addTaxonomy">
         <select v-model="newTaxForm.kind" data-test="taxonomy-kind">
-          <option value="language">زبان</option>
-          <option value="level">سطح (CEFR)</option>
-          <option value="subject">موضوع تخصصی</option>
+          <option value="language">{{ t('admin.settings.taxonomyPanel.kindLanguage') }}</option>
+          <option value="level">{{ t('admin.settings.taxonomyPanel.kindLevel') }}</option>
+          <option value="subject">{{ t('admin.settings.taxonomyPanel.kindSubject') }}</option>
         </select>
-        <input v-model="newTaxForm.code" required placeholder="کد انگلیسی (مثلاً ielts)" dir="ltr" data-test="taxonomy-code" />
-        <input v-model="newTaxForm.label_fa" required placeholder="عنوان فارسی" data-test="taxonomy-label-fa" />
-        <input v-model="newTaxForm.label_en" required placeholder="English label" dir="ltr" data-test="taxonomy-label-en" />
+        <input
+          v-model="newTaxForm.code"
+          required
+          :placeholder="t('admin.settings.taxonomyPanel.codePlaceholder')"
+          dir="ltr"
+          data-test="taxonomy-code"
+        />
+        <input
+          v-model="newTaxForm.label_fa"
+          required
+          :placeholder="t('admin.settings.taxonomyPanel.labelFaPlaceholder')"
+          data-test="taxonomy-label-fa"
+        />
+        <input
+          v-model="newTaxForm.label_en"
+          required
+          :placeholder="t('admin.settings.taxonomyPanel.labelEnPlaceholder')"
+          dir="ltr"
+          data-test="taxonomy-label-en"
+        />
         <button type="submit" class="save-button" data-test="taxonomy-add-btn">
           <Plus :size="15" />
-          افزودن
+          {{ t('admin.settings.taxonomyPanel.addBtn') }}
         </button>
       </form>
 
@@ -709,24 +727,38 @@ onMounted(load)
         <table class="data-table">
           <thead>
             <tr>
-              <th>دسته</th>
-              <th>کد</th>
-              <th>عنوان فارسی</th>
-              <th>عنوان انگلیسی</th>
-              <th>وضعیت</th>
-              <th>اقدام</th>
+              <th>{{ t('admin.settings.taxonomyPanel.colKind') }}</th>
+              <th>{{ t('admin.settings.taxonomyPanel.colCode') }}</th>
+              <th>{{ t('admin.settings.taxonomyPanel.colLabelFa') }}</th>
+              <th>{{ t('admin.settings.taxonomyPanel.colLabelEn') }}</th>
+              <th>{{ t('admin.settings.taxonomyPanel.colStatus') }}</th>
+              <th>{{ t('admin.settings.taxonomyPanel.colAction') }}</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="item in taxonomyItems" :key="item.id" data-test="taxonomy-row">
-              <td>{{ item.kind }}</td>
+              <td>
+                {{
+                  item.kind === 'language'
+                    ? t('admin.settings.taxonomyPanel.kindLanguage')
+                    : item.kind === 'level'
+                      ? t('admin.settings.taxonomyPanel.kindLevel')
+                      : t('admin.settings.taxonomyPanel.kindSubject')
+                }}
+              </td>
               <td dir="ltr">{{ item.code }}</td>
               <td>{{ item.label_fa }}</td>
               <td dir="ltr">{{ item.label_en }}</td>
-              <td>{{ item.active ? 'فعال' : 'غیرفعال' }}</td>
+              <td>
+                {{ item.active ? t('admin.settings.taxonomyPanel.active') : t('admin.settings.taxonomyPanel.inactive') }}
+              </td>
               <td class="row-actions">
                 <button type="button" class="mini-btn" @click="toggleTaxonomyActive(item)">
-                  {{ item.active ? 'غیرفعال‌سازی' : 'فعال‌سازی' }}
+                  {{
+                    item.active
+                      ? t('admin.settings.taxonomyPanel.deactivate')
+                      : t('admin.settings.taxonomyPanel.activate')
+                  }}
                 </button>
                 <button type="button" class="mini-btn danger" data-test="taxonomy-delete" @click="removeTaxonomy(item)">
                   <Trash2 :size="13" />
@@ -740,51 +772,53 @@ onMounted(load)
 
     <!-- Workspace: Masked Integrations (SMTP & Payment) -->
     <div v-else-if="activeWorkspace === 'integrations'" class="panel" data-test="integrations-panel">
-      <h3>پیکربندی ایمیل (SMTP)</h3>
+      <h3>{{ t('admin.settings.integrationsPanel.smtpTitle') }}</h3>
       <form class="field-stack" @submit.prevent="submitSmtp">
         <div class="field-row">
           <label class="field">
-            <span class="field-label">میزبان SMTP</span>
+            <span class="field-label">{{ t('admin.settings.integrationsPanel.smtpHost') }}</span>
             <input v-model="smtpForm.host" required dir="ltr" data-test="smtp-host" />
           </label>
           <label class="field">
-            <span class="field-label">پورت</span>
+            <span class="field-label">{{ t('admin.settings.integrationsPanel.smtpPort') }}</span>
             <input v-model.number="smtpForm.port" required type="number" dir="ltr" data-test="smtp-port" />
           </label>
         </div>
         <div class="field-row">
           <label class="field">
-            <span class="field-label">نام کاربری</span>
+            <span class="field-label">{{ t('admin.settings.integrationsPanel.smtpUser') }}</span>
             <input v-model="smtpForm.username" dir="ltr" data-test="smtp-username" />
           </label>
           <label class="field">
             <span class="field-label">
-              رمز عبور جدید
+              {{ t('admin.settings.integrationsPanel.smtpNewPass') }}
               <span v-if="smtpConfig?.has_password" class="masked-hint">
-                (فعلی: {{ smtpConfig.password_masked }})
+                {{ t('admin.settings.integrationsPanel.currentMasked', { masked: smtpConfig.password_masked }) }}
               </span>
             </span>
             <input
               v-model="smtpForm.password"
               type="password"
               dir="ltr"
-              placeholder="در صورت عدم تغییر خالی بگذارید"
+              :placeholder="t('admin.settings.integrationsPanel.smtpPassPlaceholder')"
               data-test="smtp-password"
             />
           </label>
         </div>
         <div class="field-row">
           <label class="field">
-            <span class="field-label">نام فرستنده</span>
+            <span class="field-label">{{ t('admin.settings.integrationsPanel.senderName') }}</span>
             <input v-model="smtpForm.sender_name" required data-test="smtp-sender-name" />
           </label>
           <label class="field">
-            <span class="field-label">ایمیل فرستنده</span>
+            <span class="field-label">{{ t('admin.settings.integrationsPanel.senderEmail') }}</span>
             <input v-model="smtpForm.sender_email" required type="email" dir="ltr" data-test="smtp-sender-email" />
           </label>
         </div>
         <div class="row-actions">
-          <button type="submit" class="save-button" data-test="smtp-save">ذخیره تنظیمات SMTP</button>
+          <button type="submit" class="save-button" data-test="smtp-save">
+            {{ t('admin.settings.integrationsPanel.saveSmtp') }}
+          </button>
           <input
             v-model="testEmailRecipient"
             type="email"
@@ -795,7 +829,7 @@ onMounted(load)
           />
           <button type="button" class="mini-btn" data-test="smtp-test-btn" @click="sendTestSmtp">
             <Mail :size="14" />
-            ارسال ایمیل آزمایشی
+            {{ t('admin.settings.integrationsPanel.sendTestEmail') }}
           </button>
         </div>
         <p v-if="smtpConfig?.last_test_status" class="field-hint" data-test="smtp-test-result">
@@ -805,141 +839,168 @@ onMounted(load)
 
       <hr class="sep" />
 
-      <h3>پیکربندی درگاه پرداخت</h3>
+      <h3>{{ t('admin.settings.integrationsPanel.paymentTitle') }}</h3>
       <form class="field-stack" @submit.prevent="submitPayment">
         <div class="field-row">
           <label class="field">
-            <span class="field-label">درگاه فعال</span>
+            <span class="field-label">{{ t('admin.settings.integrationsPanel.activeProvider') }}</span>
             <select v-model="paymentForm.provider" data-test="payment-provider">
-              <option value="zarinpal">زرین‌پال (ZarinPal)</option>
-              <option value="idpay">آیدی‌پی (IDPay)</option>
-              <option value="stripe">Stripe</option>
-              <option value="manual">کارت‌به‌کارت / دستی</option>
+              <option value="zarinpal">{{ t('admin.settings.integrationsPanel.providerZarinpal') }}</option>
+              <option value="idpay">{{ t('admin.settings.integrationsPanel.providerIdpay') }}</option>
+              <option value="stripe">{{ t('admin.settings.integrationsPanel.providerStripe') }}</option>
+              <option value="manual">{{ t('admin.settings.integrationsPanel.providerManual') }}</option>
             </select>
           </label>
           <label class="field">
-            <span class="field-label">شناسه پذیرنده (Merchant ID)</span>
+            <span class="field-label">{{ t('admin.settings.integrationsPanel.merchantId') }}</span>
             <input v-model="paymentForm.merchant_id" dir="ltr" data-test="payment-merchant" />
           </label>
         </div>
         <div class="field-row">
           <label class="field">
             <span class="field-label">
-              کلید محرمانه (Secret Key)
+              {{ t('admin.settings.integrationsPanel.secretKey') }}
               <span v-if="paymentConfig?.has_secret_key" class="masked-hint">
-                (فعلی: {{ paymentConfig.secret_key_masked }})
+                {{ t('admin.settings.integrationsPanel.currentMasked', { masked: paymentConfig.secret_key_masked }) }}
               </span>
             </span>
             <input
               v-model="paymentForm.secret_key"
               type="password"
               dir="ltr"
-              placeholder="فقط برای تغییر مقدار جدید وارد کنید"
+              :placeholder="t('admin.settings.integrationsPanel.secretPlaceholder')"
               data-test="payment-secret"
             />
           </label>
           <label class="field">
-            <span class="field-label">حالت آزمایشی (Sandbox)</span>
+            <span class="field-label">{{ t('admin.settings.integrationsPanel.sandboxLabel') }}</span>
             <select v-model="paymentForm.sandbox_mode" data-test="payment-sandbox">
-              <option :value="true">فعال (Sandbox)</option>
-              <option :value="false">عملیاتی (Live)</option>
+              <option :value="true">{{ t('admin.settings.integrationsPanel.sandboxOn') }}</option>
+              <option :value="false">{{ t('admin.settings.integrationsPanel.sandboxOff') }}</option>
             </select>
           </label>
         </div>
-        <button type="submit" class="save-button" data-test="payment-save">ذخیره تنظیمات پرداخت</button>
+        <button type="submit" class="save-button" data-test="payment-save">
+          {{ t('admin.settings.integrationsPanel.savePayment') }}
+        </button>
       </form>
     </div>
 
     <!-- Workspace: Notification Templates -->
     <div v-else-if="activeWorkspace === 'templates'" class="panel" data-test="templates-panel">
-      <h3>قالب‌های اعلان خودکار</h3>
+      <h3>{{ t('admin.settings.templatesPanel.title') }}</h3>
       <div v-for="tpl in templates" :key="tpl.key" class="tpl-card" data-test="template-card">
         <div class="tpl-head">
-          <strong>{{ tpl.title_fa }}</strong>
+          <strong>{{ locale === 'en' ? (tpl.title_en || tpl.title_fa) : tpl.title_fa }}</strong>
           <div class="row-actions">
             <label class="checkbox-label">
               <input v-model="tpl.channel_email" type="checkbox" />
-              ایمیل
+              {{ t('admin.settings.templatesPanel.channelEmail') }}
             </label>
             <label class="checkbox-label">
               <input v-model="tpl.channel_in_app" type="checkbox" />
-              درون‌برنامه‌ای
+              {{ t('admin.settings.templatesPanel.channelInApp') }}
             </label>
           </div>
         </div>
-        <input v-model="tpl.subject_fa" type="text" placeholder="عنوان اعلان" />
+        <input
+          v-model="tpl.subject_fa"
+          type="text"
+          :placeholder="t('admin.settings.templatesPanel.subjectPlaceholder')"
+        />
         <textarea v-model="tpl.body_fa" rows="2" />
-        <button type="button" class="mini-btn" @click="submitTemplate(tpl)">ذخیره قالب</button>
+        <button type="button" class="mini-btn" @click="submitTemplate(tpl)">
+          {{ t('admin.settings.templatesPanel.saveBtn') }}
+        </button>
       </div>
     </div>
 
     <!-- Workspace: Policies & Retention -->
     <form v-else-if="activeWorkspace === 'policies'" class="panel" data-test="policies-panel" @submit.prevent="submitPolicies">
-      <h3>سیاست‌های آموزشی و نگهداری داده (Retention)</h3>
+      <h3>{{ t('admin.settings.policiesPanel.title') }}</h3>
       <div class="field-row">
         <label class="field">
-          <span class="field-label">سیاست تحویل تکلیف پس از مهلت</span>
+          <span class="field-label">{{ t('admin.settings.policiesPanel.latePolicy') }}</span>
           <select v-model="policiesForm.late_submission_policy">
-            <option value="allow_marked_late">اجازه ارسال با برچسب تأخیر</option>
-            <option value="block_after_deadline">مسدودسازی پس از مهلت</option>
+            <option value="allow_marked_late">{{ t('admin.settings.policiesPanel.lateAllow') }}</option>
+            <option value="block_after_deadline">{{ t('admin.settings.policiesPanel.lateBlock') }}</option>
           </select>
         </label>
         <label class="field">
-          <span class="field-label">سیاست بازگشت وجه</span>
+          <span class="field-label">{{ t('admin.settings.policiesPanel.refundPolicy') }}</span>
           <select v-model="policiesForm.refund_policy">
-            <option value="full_within_window">بازگشت کامل درون مهلت مجاز</option>
-            <option value="credit_only">شارژ کیف پول آموزشی</option>
-            <option value="manual_review">بررسی دستی مدیر</option>
+            <option value="full_within_window">{{ t('admin.settings.policiesPanel.refundFull') }}</option>
+            <option value="credit_only">{{ t('admin.settings.policiesPanel.refundCredit') }}</option>
+            <option value="manual_review">{{ t('admin.settings.policiesPanel.refundManual') }}</option>
           </select>
         </label>
       </div>
       <div class="field-row">
         <label class="field">
-          <span class="field-label">افق زمانی مجاز رزرو (روز)</span>
+          <span class="field-label">{{ t('admin.settings.policiesPanel.bookingHorizonDays') }}</span>
           <input v-model.number="policiesForm.booking_horizon_days" type="number" min="1" max="365" />
         </label>
         <label class="field">
-          <span class="field-label">مدت نگهداری لاگ‌های ممیزی (روز)</span>
+          <span class="field-label">{{ t('admin.settings.policiesPanel.retentionAuditDays') }}</span>
           <input v-model.number="policiesForm.retention_audit_days" type="number" min="30" max="3650" />
         </label>
         <label class="field">
-          <span class="field-label">مدت نگهداری ضبط کلاس‌ها (روز)</span>
+          <span class="field-label">{{ t('admin.settings.policiesPanel.retentionRecordingsDays') }}</span>
           <input v-model.number="policiesForm.retention_recordings_days" type="number" min="7" max="3650" />
         </label>
       </div>
-      <button type="submit" class="save-button" data-test="policies-save">ذخیره سیاست‌ها</button>
+      <button type="submit" class="save-button" data-test="policies-save">
+        {{ t('admin.settings.policiesPanel.saveBtn') }}
+      </button>
     </form>
 
     <!-- Workspace: Audit Logs -->
     <div v-else-if="activeWorkspace === 'audit'" class="panel" data-test="audit-panel">
       <div class="subbar">
-        <h3>گزارش ممیزی اقدامات مدیریتی (Audit Log)</h3>
+        <h3>{{ t('admin.settings.auditPanel.title') }}</h3>
         <button type="button" class="mini-btn" @click="exportAudit">
           <Download :size="14" />
-          خروجی CSV
+          {{ t('admin.settings.auditPanel.exportCsv') }}
         </button>
       </div>
       <div class="inline-grid">
-        <input v-model="auditFilters.actor" placeholder="فیلتر ایمیل عامل…" dir="ltr" data-test="audit-filter-actor" />
-        <input v-model="auditFilters.action" placeholder="فیلتر عملیات (مثلاً approve)…" dir="ltr" data-test="audit-filter-action" />
-        <input v-model="auditFilters.entity_type" placeholder="نوع موجودیت…" dir="ltr" data-test="audit-filter-entity" />
-        <button type="button" class="save-button" data-test="audit-filter-btn" @click="filterAuditLogs">اعمال فیلتر</button>
+        <input
+          v-model="auditFilters.actor"
+          :placeholder="t('admin.settings.auditPanel.filterActor')"
+          dir="ltr"
+          data-test="audit-filter-actor"
+        />
+        <input
+          v-model="auditFilters.action"
+          :placeholder="t('admin.settings.auditPanel.filterAction')"
+          dir="ltr"
+          data-test="audit-filter-action"
+        />
+        <input
+          v-model="auditFilters.entity_type"
+          :placeholder="t('admin.settings.auditPanel.filterEntity')"
+          dir="ltr"
+          data-test="audit-filter-entity"
+        />
+        <button type="button" class="save-button" data-test="audit-filter-btn" @click="filterAuditLogs">
+          {{ t('admin.settings.auditPanel.applyFilter') }}
+        </button>
       </div>
 
       <p v-if="workspaceLoading" class="state">
         <LoaderCircle :size="16" class="spin" />
         {{ t('common.loading') }}
       </p>
-      <p v-else-if="auditLogs.length === 0" class="field-hint">رویدادی مطابق فیلتر ثبت نشده است.</p>
+      <p v-else-if="auditLogs.length === 0" class="field-hint">{{ t('admin.settings.auditPanel.empty') }}</p>
       <div v-else class="table-scroll">
         <table class="data-table">
           <thead>
             <tr>
-              <th>زمان</th>
-              <th>عامل</th>
-              <th>عملیات</th>
-              <th>موجودیت</th>
-              <th>توضیحات / دلیل</th>
+              <th>{{ t('admin.settings.auditPanel.colTime') }}</th>
+              <th>{{ t('admin.settings.auditPanel.colActor') }}</th>
+              <th>{{ t('admin.settings.auditPanel.colAction') }}</th>
+              <th>{{ t('admin.settings.auditPanel.colEntity') }}</th>
+              <th>{{ t('admin.settings.auditPanel.colReason') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -987,6 +1048,7 @@ onMounted(load)
 
 .page-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
@@ -1138,7 +1200,7 @@ onMounted(load)
   display: block;
   flex: 1 1 220px;
   max-width: 520px;
-  text-align: right;
+  text-align: start;
 }
 
 .field-label {
@@ -1235,7 +1297,7 @@ textarea {
   content: '';
   position: absolute;
   top: 3px;
-  right: 3px;
+  inset-inline-start: 3px;
   width: 20px;
   height: 20px;
   border-radius: 50%;
@@ -1249,6 +1311,10 @@ textarea {
 
 .switch-input:checked + .switch-track::after {
   transform: translateX(-20px);
+}
+
+:global(html[dir='ltr']) .switch-input:checked + .switch-track::after {
+  transform: translateX(20px);
 }
 
 .maintenance-warning {
@@ -1316,7 +1382,7 @@ textarea {
 .data-table {
   width: 100%;
   border-collapse: collapse;
-  text-align: right;
+  text-align: start;
 }
 
 .data-table th,

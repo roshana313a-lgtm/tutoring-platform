@@ -17,6 +17,7 @@ import { formatNumber } from '../../../i18n/format'
 import { resolveMediaUrl } from '../../../shared/api/media'
 import { useToast } from '../../../shared/ui/useToast'
 import type { User } from '../../auth/api/auth'
+import { useAuthStore } from '../../auth/stores/useAuthStore'
 import {
   createAdminUser,
   fetchUsers,
@@ -27,7 +28,15 @@ import {
 const PAGE_SIZE = 10
 
 const { t, locale } = useI18n()
+const auth = useAuthStore()
 const toast = useToast()
+
+const canManageUsers = computed(
+  () => auth.hasPermission('admin:users:manage') || (auth.userPermissions.length === 0 && auth.hasRole('admin')),
+)
+const canManageRoles = computed(
+  () => auth.hasPermission('admin:roles:manage') || (auth.userPermissions.length === 0 && auth.hasRole('admin')),
+)
 
 const users = ref<User[]>([])
 const loading = ref(true)
@@ -171,35 +180,27 @@ async function submitEditUser(): Promise<void> {
   actionError.value = ''
   successMessage.value = ''
   try {
-    const payload =
-      editingUser.value.role === 'instructor'
-        ? {
-            full_name: editForm.full_name.trim(),
-            phone_number: editForm.phone_number.trim(),
-            timezone: editForm.timezone.trim(),
-            hourly_rate: Number(editForm.hourly_rate),
-            education_level: editForm.education_level.trim(),
-          }
-        : editingUser.value.role === 'student'
-          ? {
-              full_name: editForm.full_name.trim(),
-              phone_number: editForm.phone_number.trim(),
-              timezone: editForm.timezone.trim(),
-              current_level: editForm.current_level.trim(),
-            }
-          : {
-              full_name: editForm.full_name.trim(),
-              phone_number: editForm.phone_number.trim(),
-              timezone: editForm.timezone.trim(),
-            }
+    const roles = userRoles(editingUser.value)
+    const payload: Record<string, unknown> = {
+      full_name: editForm.full_name.trim(),
+      phone_number: editForm.phone_number.trim(),
+      timezone: editForm.timezone.trim(),
+    }
+    if (roles.includes('instructor')) {
+      payload.hourly_rate = Number(editForm.hourly_rate)
+      payload.education_level = editForm.education_level.trim()
+    }
+    if (roles.includes('student')) {
+      payload.current_level = editForm.current_level.trim()
+    }
 
     const updated = await updateAdminUser(editingUser.value.id, payload)
     users.value = users.value.map((item) => (item.id === updated.id ? updated : item))
     editingUser.value = null
-    successMessage.value = `اطلاعات ${displayName(updated)} با موفقیت به‌روزرسانی شد.`
+    successMessage.value = t('admin.users.updateSuccess', { name: displayName(updated) })
     toast.success(successMessage.value)
   } catch {
-    actionError.value = 'به‌روزرسانی اطلاعات کاربر ناموفق بود.'
+    actionError.value = t('admin.users.updateError')
     toast.error(actionError.value)
   } finally {
     editSubmitting.value = false
@@ -224,10 +225,10 @@ async function submitCreateAdmin(): Promise<void> {
     createForm.phone_number = ''
     includeAdmins.value = true
     await load(true)
-    successMessage.value = `مدیر جدید «${displayName(created)}» با موفقیت ایجاد شد.`
+    successMessage.value = t('admin.users.createSuccess', { name: displayName(created) })
     toast.success(successMessage.value)
   } catch {
-    actionError.value = 'ایجاد حساب مدیر جدید ناموفق بود (ایمیل تکراری یا اطلاعات نامعتبر).'
+    actionError.value = t('admin.users.createError')
     toast.error(actionError.value)
   } finally {
     createSubmitting.value = false
@@ -260,6 +261,7 @@ onBeforeUnmount(() => {
       </div>
       <div class="header-actions">
         <RouterLink
+          v-if="canManageRoles"
           :to="{ name: 'dashboard-admin-roles' }"
           class="action"
           data-test="open-role-management"
@@ -268,13 +270,14 @@ onBeforeUnmount(() => {
           {{ t('nav.manageRoles') }}
         </RouterLink>
         <button
+          v-if="canManageUsers"
           type="button"
           class="action primary-btn"
           data-test="open-create-admin"
           @click="showCreateAdmin = true"
         >
           <UserPlus :size="15" />
-          افزودن مدیر جدید
+          {{ t('admin.users.addAdminBtn') }}
         </button>
         <span class="counter">
           <Users :size="15" />
@@ -296,23 +299,23 @@ onBeforeUnmount(() => {
         <input
           v-model="searchQuery"
           type="search"
-          placeholder="جستجوی نام یا ایمیل کاربر…"
+          :placeholder="t('admin.users.searchPlaceholder')"
           data-test="users-search"
         />
       </label>
 
       <div class="filter-controls">
         <select v-model="roleFilter" class="select-control" data-test="users-role-filter">
-          <option value="all">همه نقش‌ها</option>
-          <option value="student">زبان‌آموز</option>
-          <option value="instructor">مدرس</option>
-          <option v-if="includeAdmins" value="admin">مدیر</option>
+          <option value="all">{{ t('admin.users.roleFilters.all') }}</option>
+          <option value="student">{{ t('roles.student') }}</option>
+          <option value="instructor">{{ t('roles.instructor') }}</option>
+          <option v-if="includeAdmins" value="admin">{{ t('roles.admin') }}</option>
         </select>
 
         <select v-model="statusFilter" class="select-control" data-test="users-status-filter">
-          <option value="all">همه وضعیت‌ها</option>
-          <option value="active">فعال</option>
-          <option value="suspended">مسدود</option>
+          <option value="all">{{ t('admin.users.statusFilters.all') }}</option>
+          <option value="active">{{ t('admin.users.statusActive') }}</option>
+          <option value="suspended">{{ t('admin.users.statusSuspended') }}</option>
         </select>
 
         <label class="checkbox-label">
@@ -322,7 +325,7 @@ onBeforeUnmount(() => {
             data-test="users-include-admins"
             @change="toggleIncludeAdmins"
           />
-          نمایش حساب‌های مدیر
+          {{ t('admin.users.includeAdmins') }}
         </label>
       </div>
     </div>
@@ -385,7 +388,7 @@ onBeforeUnmount(() => {
                 </span>
               </td>
               <td>
-                <div class="row-actions">
+                <div v-if="canManageUsers" class="row-actions">
                   <button
                     type="button"
                     class="action edit-btn"
@@ -393,7 +396,7 @@ onBeforeUnmount(() => {
                     @click="openEditDrawer(user)"
                   >
                     <Pencil :size="14" />
-                    ویرایش
+                    {{ t('admin.users.editBtn') }}
                   </button>
                   <button
                     type="button"
@@ -408,6 +411,7 @@ onBeforeUnmount(() => {
                     {{ user.is_active === false ? t('admin.users.activate') : t('admin.users.suspend') }}
                   </button>
                 </div>
+                <span v-else class="email">—</span>
               </td>
             </tr>
           </tbody>
@@ -415,13 +419,18 @@ onBeforeUnmount(() => {
 
         <div v-if="totalPages > 1" class="pager" data-test="users-pager">
           <button type="button" class="action" :disabled="currentPage <= 1" @click="currentPage -= 1">
-            صفحه قبل
+            {{ t('common.prevPage') }}
           </button>
           <span class="pager-info tabular">
-            صفحه {{ formatNumber(currentPage, locale) }} از {{ formatNumber(totalPages, locale) }}
+            {{
+              t('common.pageOf', {
+                current: formatNumber(currentPage, locale),
+                total: formatNumber(totalPages, locale),
+              })
+            }}
           </span>
           <button type="button" class="action" :disabled="currentPage >= totalPages" @click="currentPage += 1">
-            صفحه بعد
+            {{ t('common.nextPage') }}
           </button>
         </div>
       </div>
@@ -438,7 +447,7 @@ onBeforeUnmount(() => {
     >
       <form class="modal-card" @submit.prevent="submitCreateAdmin">
         <header class="modal-head">
-          <h3>ایجاد حساب مدیر جدید</h3>
+          <h3>{{ t('admin.users.createModal.title') }}</h3>
           <button
             type="button"
             class="close-btn"
@@ -450,26 +459,26 @@ onBeforeUnmount(() => {
         </header>
 
         <label class="field">
-          <span>نام و نام خانوادگی</span>
+          <span>{{ t('admin.users.createModal.fullName') }}</span>
           <input v-model="createForm.full_name" required type="text" data-test="admin-create-name" />
         </label>
         <label class="field">
-          <span>ایمیل سازمانی</span>
+          <span>{{ t('admin.users.createModal.email') }}</span>
           <input v-model="createForm.email" required type="email" dir="ltr" data-test="admin-create-email" />
         </label>
         <label class="field">
-          <span>رمز عبور اولیه (حداقل ۸ کاراکتر)</span>
+          <span>{{ t('admin.users.createModal.password') }}</span>
           <input v-model="createForm.password" required minlength="8" type="password" dir="ltr" data-test="admin-create-password" />
         </label>
         <label class="field">
-          <span>شماره تماس (اختیاری)</span>
+          <span>{{ t('admin.users.createModal.phone') }}</span>
           <input v-model="createForm.phone_number" type="text" dir="ltr" data-test="admin-create-phone" />
         </label>
 
         <div class="modal-actions">
-          <button type="button" class="action" @click="showCreateAdmin = false">انصراف</button>
+          <button type="button" class="action" @click="showCreateAdmin = false">{{ t('common.cancel') }}</button>
           <button type="submit" class="action primary-btn" :disabled="createSubmitting" data-test="admin-create-submit">
-            {{ createSubmitting ? 'در حال ایجاد…' : 'ایجاد مدیر' }}
+            {{ createSubmitting ? t('admin.users.createModal.creating') : t('admin.users.createModal.submit') }}
           </button>
         </div>
       </form>
@@ -487,7 +496,7 @@ onBeforeUnmount(() => {
       <form class="drawer-panel" @submit.prevent="submitEditUser">
         <header class="modal-head">
           <div>
-            <p class="eyebrow">ویرایش مشخصات کاربر</p>
+            <p class="eyebrow">{{ t('admin.users.editDrawer.eyebrow') }}</p>
             <h3>{{ editingUser.email }}</h3>
           </div>
           <button
@@ -501,38 +510,38 @@ onBeforeUnmount(() => {
         </header>
 
         <label class="field">
-          <span>نام و نام خانوادگی</span>
+          <span>{{ t('admin.users.editDrawer.fullName') }}</span>
           <input v-model="editForm.full_name" required type="text" data-test="edit-user-name" />
         </label>
         <label class="field">
-          <span>شماره تماس</span>
+          <span>{{ t('admin.users.editDrawer.phone') }}</span>
           <input v-model="editForm.phone_number" type="text" dir="ltr" data-test="edit-user-phone" />
         </label>
         <label class="field">
-          <span>منطقه زمانی</span>
+          <span>{{ t('admin.users.editDrawer.timezone') }}</span>
           <input v-model="editForm.timezone" type="text" dir="ltr" data-test="edit-user-timezone" />
         </label>
 
-        <label v-if="editingUser.role === 'student'" class="field">
-          <span>سطح زبان‌آموز</span>
+        <label v-if="userRoles(editingUser).includes('student')" class="field">
+          <span>{{ t('admin.users.editDrawer.level') }}</span>
           <input v-model="editForm.current_level" type="text" data-test="edit-user-level" />
         </label>
 
-        <template v-if="editingUser.role === 'instructor'">
+        <template v-if="userRoles(editingUser).includes('instructor')">
           <label class="field">
-            <span>نرخ هر ساعت تدریس</span>
+            <span>{{ t('admin.users.editDrawer.rate') }}</span>
             <input v-model.number="editForm.hourly_rate" type="number" min="0" data-test="edit-user-rate" />
           </label>
           <label class="field">
-            <span>مقطع تحصیلی</span>
+            <span>{{ t('admin.users.editDrawer.education') }}</span>
             <input v-model="editForm.education_level" type="text" data-test="edit-user-education" />
           </label>
         </template>
 
         <div class="modal-actions">
-          <button type="button" class="action" @click="editingUser = null">بستن</button>
+          <button type="button" class="action" @click="editingUser = null">{{ t('common.close') }}</button>
           <button type="submit" class="action primary-btn" :disabled="editSubmitting" data-test="edit-user-submit">
-            {{ editSubmitting ? 'در حال ذخیره…' : 'ذخیره تغییرات' }}
+            {{ editSubmitting ? t('admin.users.editDrawer.saving') : t('admin.users.editDrawer.save') }}
           </button>
         </div>
       </form>
@@ -554,7 +563,8 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   gap: 16px;
   padding: 24px 28px;
-  background: var(--card-bg);
+  background: var(--primary-surface);
+  border: 1px solid var(--primary-border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow);
 }
@@ -562,6 +572,7 @@ onBeforeUnmount(() => {
 .header-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
 }
 
@@ -588,7 +599,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 6px;
   padding: 6px 14px;
-  border-radius: 999px;
+  border-radius: 8px;
   background: var(--primary-light);
   color: var(--primary);
   font-size: var(--font-size-sm);
@@ -712,7 +723,7 @@ onBeforeUnmount(() => {
 .users-table {
   width: 100%;
   border-collapse: collapse;
-  text-align: right;
+  text-align: start;
 }
 
 .users-table th,
@@ -772,7 +783,7 @@ onBeforeUnmount(() => {
 
 .role-chip {
   padding: 4px 11px;
-  border-radius: 999px;
+  border-radius: 8px;
   background: var(--primary-light);
   color: var(--primary);
   font-size: var(--font-size-xs);
@@ -781,7 +792,7 @@ onBeforeUnmount(() => {
 
 .status-chip {
   padding: 4px 11px;
-  border-radius: 999px;
+  border-radius: 8px;
   font-size: var(--font-size-xs);
   font-weight: 700;
 }

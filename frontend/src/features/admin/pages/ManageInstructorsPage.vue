@@ -21,7 +21,7 @@ import {
   fetchAllInstructors,
   rejectInstructor,
 } from '../api/instructors'
-import { formatNumber } from '../../../i18n/format'
+import { formatNumber, localizeLanguage } from '../../../i18n/format'
 import { useToast } from '../../../shared/ui/useToast'
 import { toggleUserSuspension } from '../api/users'
 
@@ -265,7 +265,7 @@ onBeforeUnmount(() => {
         <input
           v-model="searchQuery"
           type="search"
-          placeholder="جستجوی نام، ایمیل یا زبان…"
+          :placeholder="t('admin.instructors.searchPlaceholder')"
           data-test="instructors-search"
         />
       </label>
@@ -301,7 +301,11 @@ onBeforeUnmount(() => {
               <td class="name">
                 <div>{{ displayName(instructor) }}</div>
                 <div v-if="instructor.teaching_languages?.length" class="sub-meta">
-                  {{ instructor.teaching_languages.join('، ') }}
+                  {{
+                    instructor.teaching_languages
+                      .map((l) => localizeLanguage(l, t))
+                      .join(locale === 'en' ? ', ' : '، ')
+                  }}
                 </div>
               </td>
               <td class="email">{{ instructor.email }}</td>
@@ -344,7 +348,7 @@ onBeforeUnmount(() => {
                     @click="openDrawer(instructor)"
                   >
                     <Eye :size="15" />
-                    بررسی پرونده
+                    {{ t('admin.instructors.inspectBtn') }}
                   </button>
                   <button
                     v-if="!instructor.is_approved && instructor.is_active !== false"
@@ -393,10 +397,15 @@ onBeforeUnmount(() => {
             :disabled="currentPage <= 1"
             @click="currentPage -= 1"
           >
-            صفحه قبل
+            {{ t('common.prevPage') }}
           </button>
           <span class="pager-info tabular">
-            صفحه {{ formatNumber(currentPage, locale) }} از {{ formatNumber(totalPages, locale) }}
+            {{
+              t('common.pageOf', {
+                current: formatNumber(currentPage, locale),
+                total: formatNumber(totalPages, locale),
+              })
+            }}
           </span>
           <button
             type="button"
@@ -404,7 +413,7 @@ onBeforeUnmount(() => {
             :disabled="currentPage >= totalPages"
             @click="currentPage += 1"
           >
-            صفحه بعد
+            {{ t('common.nextPage') }}
           </button>
         </div>
       </div>
@@ -421,11 +430,11 @@ onBeforeUnmount(() => {
       <aside class="drawer-panel">
         <header class="drawer-head">
           <div>
-            <p class="eyebrow">پرونده احراز صلاحیت مدرس</p>
+            <p class="eyebrow">{{ t('admin.instructors.dossier.title') }}</p>
             <h3>{{ displayName(inspectedInstructor) }}</h3>
             <p class="sub-meta">{{ inspectedInstructor.email }}</p>
           </div>
-          <button type="button" class="close-btn" aria-label="بستن" @click="closeDrawer">
+          <button type="button" class="close-btn" :aria-label="t('common.close')" @click="closeDrawer">
             <X :size="18" />
           </button>
         </header>
@@ -433,42 +442,49 @@ onBeforeUnmount(() => {
         <div class="drawer-body">
           <div class="dossier-grid">
             <div class="dossier-item">
-              <span>مقطع تحصیلی</span>
-              <strong>{{ inspectedInstructor.education_level || 'ثبت نشده' }}</strong>
+              <span>{{ t('admin.instructors.dossier.education') }}</span>
+              <strong>{{ inspectedInstructor.education_level || t('common.notSet') }}</strong>
             </div>
             <div class="dossier-item">
-              <span>سابقه تدریس</span>
-              <strong class="tabular">{{ inspectedInstructor.years_of_experience ?? 0 }} سال</strong>
+              <span>{{ t('admin.instructors.dossier.experience') }}</span>
+              <strong class="tabular">
+                {{ formatNumber(inspectedInstructor.years_of_experience ?? 0, locale) }}
+                {{ t('admin.instructors.yearsUnit') }}
+              </strong>
             </div>
             <div class="dossier-item">
-              <span>نرخ هر ساعت</span>
+              <span>{{ t('admin.instructors.dossier.rate') }}</span>
               <strong class="tabular">{{ rateLabel(inspectedInstructor) }}</strong>
             </div>
             <div class="dossier-item">
-              <span>فایل رزومه</span>
+              <span>{{ t('admin.instructors.dossier.resume') }}</span>
               <strong>
                 <FileText :size="14" style="vertical-align: middle" />
-                {{ inspectedInstructor.resume_file_name || 'بارگذاری نشده' }}
+                {{ inspectedInstructor.resume_file_name || t('admin.instructors.dossier.notUploaded') }}
               </strong>
             </div>
           </div>
 
           <div class="dossier-section">
-            <h4>معرفی و بیوگرافی</h4>
-            <p>{{ inspectedInstructor.bio || 'توضیحی ثبت نشده است.' }}</p>
+            <h4>{{ t('admin.instructors.dossier.bioTitle') }}</h4>
+            <p>{{ inspectedInstructor.bio || t('admin.instructors.dossier.noBio') }}</p>
           </div>
 
           <div class="dossier-section">
-            <h4>مدارک و گواهینامه‌ها</h4>
-            <p v-if="!inspectedInstructor.certifications?.length" class="muted">مدرکی ثبت نشده است.</p>
+            <h4>{{ t('admin.instructors.dossier.certsTitle') }}</h4>
+            <p v-if="!inspectedInstructor.certifications?.length" class="muted">
+              {{ t('admin.instructors.dossier.noCerts') }}
+            </p>
             <ul v-else class="plain-list">
               <li v-for="cert in inspectedInstructor.certifications" :key="cert">{{ cert }}</li>
             </ul>
           </div>
 
           <div class="dossier-section">
-            <h4>سوابق تدریس</h4>
-            <p v-if="!inspectedInstructor.teaching_history?.length" class="muted">سابقه‌ای ثبت نشده است.</p>
+            <h4>{{ t('admin.instructors.dossier.historyTitle') }}</h4>
+            <p v-if="!inspectedInstructor.teaching_history?.length" class="muted">
+              {{ t('admin.instructors.dossier.noHistory') }}
+            </p>
             <ul v-else class="history-list">
               <li v-for="item in inspectedInstructor.teaching_history" :key="item.id">
                 <strong>{{ item.title }}</strong> — {{ item.institution }} ({{ item.period }})
@@ -478,19 +494,28 @@ onBeforeUnmount(() => {
           </div>
 
           <div class="preview-card" data-test="instructor-discovery-preview">
-            <span class="preview-label">پیش‌نمایش کارت در صفحه کشف زبان‌آموز</span>
+            <span class="preview-label">{{ t('admin.instructors.dossier.previewTitle') }}</span>
             <div class="preview-inner">
               <strong>{{ displayName(inspectedInstructor) }}</strong>
-              <span class="muted">{{ inspectedInstructor.short_summary || inspectedInstructor.bio || 'بدون خلاصه' }}</span>
+              <span class="muted">
+                {{ inspectedInstructor.short_summary || inspectedInstructor.bio || t('admin.instructors.dossier.noSummary') }}
+              </span>
               <div class="preview-meta">
-                <span>زبان‌ها: {{ (inspectedInstructor.teaching_languages ?? []).join('، ') || '—' }}</span>
+                <span>
+                  {{ t('admin.instructors.dossier.languagesPrefix') }}
+                  {{
+                    (inspectedInstructor.teaching_languages ?? [])
+                      .map((l) => localizeLanguage(l, t))
+                      .join(locale === 'en' ? ', ' : '، ') || t('common.emptyValue')
+                  }}
+                </span>
                 <span>{{ rateLabel(inspectedInstructor) }}</span>
               </div>
             </div>
           </div>
 
           <div v-if="inspectedInstructor.rejection_reason" class="rejection-box">
-            <strong>آخرین دلیل رد / بازبینی:</strong>
+            <strong>{{ t('admin.instructors.dossier.lastRejection') }}</strong>
             <p>{{ inspectedInstructor.rejection_reason }}</p>
           </div>
 
@@ -504,15 +529,15 @@ onBeforeUnmount(() => {
               @click="approve(inspectedInstructor)"
             >
               <CheckCircle2 :size="15" />
-              تایید نهایی مدرس
+              {{ t('admin.instructors.approveFinalBtn') }}
             </button>
 
             <label class="reason-field">
-              <span>دلیل رد یا درخواست تکمیل مدارک (به مدرس ارسال می‌شود)</span>
+              <span>{{ t('admin.instructors.rejectReasonLabel') }}</span>
               <textarea
                 v-model="rejectReason"
                 rows="3"
-                placeholder="مثلاً: لطفاً نسخه واضح‌تر مدرک آیلتس یا فایل رزومه خود را بارگذاری کنید…"
+                :placeholder="t('admin.instructors.rejectReasonPlaceholder')"
                 data-test="drawer-reject-reason"
               />
             </label>
@@ -525,7 +550,7 @@ onBeforeUnmount(() => {
               @click="reject(inspectedInstructor, rejectReason)"
             >
               <UserRoundX :size="15" />
-              ثبت رد درخواست و ارسال بازخورد
+              {{ t('admin.instructors.rejectSubmitBtn') }}
             </button>
           </div>
         </div>
@@ -543,6 +568,7 @@ onBeforeUnmount(() => {
 
 .page-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
@@ -575,7 +601,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 6px;
   padding: 6px 14px;
-  border-radius: 999px;
+  border-radius: 8px;
   background: var(--primary-light);
   color: var(--primary);
   font-size: var(--font-size-sm);
@@ -645,7 +671,7 @@ onBeforeUnmount(() => {
   gap: 7px;
   padding: 9px 16px;
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: 8px;
   background: var(--card-bg);
   color: var(--text);
   font-family: inherit;
@@ -667,7 +693,7 @@ onBeforeUnmount(() => {
 
 .filter-count {
   padding: 1px 7px;
-  border-radius: 999px;
+  border-radius: 6px;
   background: rgba(0, 0, 0, 0.08);
   font-size: var(--font-size-xs);
 }
@@ -715,7 +741,7 @@ onBeforeUnmount(() => {
 .instructors-table {
   width: 100%;
   border-collapse: collapse;
-  text-align: right;
+  text-align: start;
 }
 
 .instructors-table th,
@@ -756,7 +782,7 @@ onBeforeUnmount(() => {
 
 .status-chip {
   padding: 4px 11px;
-  border-radius: 999px;
+  border-radius: 8px;
   font-size: var(--font-size-xs);
   font-weight: 700;
 }

@@ -409,7 +409,7 @@ onMounted(() => {
                 </span>
               </div>
               <span class="score-pill">
-                {{ ev.cefr_level }} · {{ formatNumber(ev.score, locale) }}/۲۰
+                {{ ev.cefr_level }} · {{ formatNumber(ev.score, locale) }} / {{ formatNumber(20, locale) }}
               </span>
             </div>
             <p v-if="ev.summary" class="record-body">{{ ev.summary }}</p>
@@ -615,7 +615,7 @@ onMounted(() => {
               </div>
               <span class="score-pill">
                 <Star :size="13" />
-                {{ formatNumber(rev.rating, locale) }}/۵
+                {{ formatNumber(rev.rating, locale) }} / {{ formatNumber(5, locale) }}
               </span>
             </div>
             <p class="record-body">{{ rev.comment }}</p>
@@ -859,7 +859,7 @@ onMounted(() => {
   align-items: center;
   gap: 4px;
   padding: 4px 10px;
-  border-radius: 999px;
+  border-radius: 8px;
   background: var(--primary-light);
   color: var(--primary);
   font-size: var(--font-size-xs);
@@ -888,7 +888,7 @@ onMounted(() => {
 
 .topic-tag {
   padding: 3px 9px;
-  border-radius: 999px;
+  border-radius: 8px;
   background: var(--card-bg);
   border: 1px solid var(--border);
   font-size: 0.72rem;

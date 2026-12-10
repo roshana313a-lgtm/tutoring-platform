@@ -113,6 +113,7 @@ export function initSchema(db: Database.Database): void {
       duration_minutes INTEGER NOT NULL,
       day_of_week TEXT NOT NULL,
       start_time TEXT NOT NULL,
+      alternating_weeks INTEGER NOT NULL DEFAULT 0,
       is_active INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL,
       FOREIGN KEY (instructor_id) REFERENCES users(id) ON DELETE CASCADE
@@ -384,7 +385,11 @@ export function initSchema(db: Database.Database): void {
     CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at);
   `)
 
-  const ensureColumn = (tableName: 'bookings' | 'classes', columnName: string, ddl: string) => {
+  const ensureColumn = (
+    tableName: 'bookings' | 'classes' | 'packages',
+    columnName: string,
+    ddl: string,
+  ) => {
     const cols = db.prepare(`PRAGMA table_info(${tableName})`).all() as Array<{ name: string }>
     if (!cols.some((c) => c.name === columnName)) {
       db.exec(`ALTER TABLE ${tableName} ADD COLUMN ${ddl}`)
@@ -393,6 +398,7 @@ export function initSchema(db: Database.Database): void {
 
   ensureColumn('bookings', 'enrollment_id', 'enrollment_id TEXT REFERENCES enrollments(id) ON DELETE SET NULL')
   ensureColumn('classes', 'enrollment_id', 'enrollment_id TEXT REFERENCES enrollments(id) ON DELETE SET NULL')
+  ensureColumn('packages', 'alternating_weeks', 'alternating_weeks INTEGER NOT NULL DEFAULT 0')
 
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_bookings_enrollment ON bookings(enrollment_id);

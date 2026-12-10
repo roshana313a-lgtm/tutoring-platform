@@ -14,7 +14,7 @@ import {
 } from 'lucide-vue-next'
 
 import { resolveMediaUrl } from '../../../shared/api/media'
-import { formatNumber } from '../../../i18n/format'
+import { formatNumber, localizeLanguage } from '../../../i18n/format'
 import { useToast } from '../../../shared/ui/useToast'
 import { toggleFavoriteInstructor } from '../../student/api/student'
 import { fetchInstructors, type InstructorListItem } from '../api/instructors'
@@ -248,7 +248,7 @@ onMounted(() => {
         :class="{ 'is-active': selectedLanguage === lang }"
         @click="selectLanguageChip(lang)"
       >
-        {{ lang }}
+        {{ localizeLanguage(lang, t) }}
       </button>
       <button
         type="button"
@@ -350,7 +350,7 @@ onMounted(() => {
             class="chip"
             data-test="instructor-language"
           >
-            {{ language }}
+            {{ localizeLanguage(language, t) }}
           </li>
         </ul>
 
@@ -455,7 +455,11 @@ onMounted(() => {
               <tr>
                 <th>{{ t('instructors.profile.languages') }}</th>
                 <td v-for="item in comparedInstructors" :key="item.id">
-                  {{ languages(item).join('، ') || t('instructors.discovery.noLanguage') }}
+                  {{
+                    languages(item)
+                      .map((l) => localizeLanguage(l, t))
+                      .join(locale === 'en' ? ', ' : '، ') || t('instructors.discovery.noLanguage')
+                  }}
                 </td>
               </tr>
               <tr>
@@ -490,6 +494,14 @@ onMounted(() => {
   flex-direction: column;
   gap: 20px;
   padding-bottom: 64px;
+}
+
+.page-header {
+  padding: 24px 28px;
+  background: var(--primary-surface);
+  border: 1px solid var(--primary-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
 }
 
 .page-header h2 {
@@ -595,7 +607,7 @@ onMounted(() => {
   gap: 5px;
   padding: 7px 14px;
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: 8px;
   background: var(--card-bg);
   color: var(--text-muted);
   font-size: var(--font-size-xs);
@@ -862,7 +874,7 @@ onMounted(() => {
   align-items: center;
   gap: 4px;
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: 8px;
   background: #fef3c7;
   color: #b45309;
   font-size: 11px;
@@ -876,7 +888,7 @@ onMounted(() => {
 
 .exp-pill {
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: 8px;
   background: var(--bg);
   color: var(--text-muted);
   font-size: 11px;
@@ -894,7 +906,7 @@ onMounted(() => {
 
 .chip {
   padding: 3px 10px;
-  border-radius: 999px;
+  border-radius: 8px;
   background: var(--primary-light);
   color: var(--primary);
   font-size: var(--font-size-xs);
@@ -982,7 +994,7 @@ onMounted(() => {
 
 .tray-pill {
   padding: 3px 10px;
-  border-radius: 999px;
+  border-radius: 8px;
   background: var(--primary-light);
   color: var(--primary);
   font-size: var(--font-size-xs);
@@ -1052,13 +1064,8 @@ onMounted(() => {
 .compare-table td {
   padding: 12px 14px;
   border-bottom: 1px solid var(--border);
-  text-align: right;
+  text-align: start;
   vertical-align: top;
-}
-
-html[dir='ltr'] .compare-table th,
-html[dir='ltr'] .compare-table td {
-  text-align: left;
 }
 
 .compare-table thead th {

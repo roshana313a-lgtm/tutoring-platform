@@ -23,7 +23,7 @@ import {
 } from 'lucide-vue-next'
 
 import { useAuthStore } from '../../auth/stores/useAuthStore'
-import { formatDate, formatNumber } from '../../../i18n/format'
+import { formatDate, formatNumber, localizeLanguage } from '../../../i18n/format'
 import { resolveMediaUrl } from '../../../shared/api/media'
 import { fetchInstructorStats, type InstructorStats } from '../api/stats'
 import ProfileCompletionBanner from '../components/ProfileCompletionBanner.vue'
@@ -462,7 +462,9 @@ onMounted(load)
               <p class="preview-langs">
                 {{
                   auth.user?.teaching_languages?.length
-                    ? auth.user.teaching_languages.join('، ')
+                    ? auth.user.teaching_languages
+                        .map((l) => localizeLanguage(l, t))
+                        .join(locale === 'en' ? ', ' : '، ')
                     : t('dashboard.student.instructors.noLanguage')
                 }}
               </p>

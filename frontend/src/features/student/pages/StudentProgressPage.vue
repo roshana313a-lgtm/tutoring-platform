@@ -300,7 +300,7 @@ onMounted(() => {
 .kpi-icon {
   position: absolute;
   top: 20px;
-  left: 20px;
+  inset-inline-end: 20px;
   display: grid;
   place-items: center;
   width: 34px;
@@ -311,6 +311,7 @@ onMounted(() => {
 }
 
 .kpi-label {
+  padding-inline-end: 42px;
   color: var(--text-muted);
   font-size: var(--font-size-xs);
   font-weight: 600;
@@ -334,7 +335,7 @@ onMounted(() => {
 
 .content-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
   gap: 20px;
 }
 
@@ -401,7 +402,7 @@ onMounted(() => {
   align-items: center;
   gap: 4px;
   padding: 2px 9px;
-  border-radius: 999px;
+  border-radius: 8px;
   font-size: 11px;
   font-weight: 700;
 }
@@ -480,7 +481,7 @@ onMounted(() => {
 
 .eval-score {
   padding: 4px 10px;
-  border-radius: 999px;
+  border-radius: 8px;
   background: var(--primary-light);
   color: var(--primary);
   font-size: var(--font-size-xs);
@@ -508,7 +509,7 @@ onMounted(() => {
 
 .chip {
   padding: 2px 9px;
-  border-radius: 999px;
+  border-radius: 8px;
   background: var(--card-bg);
   border: 1px solid var(--border);
   font-size: 11px;

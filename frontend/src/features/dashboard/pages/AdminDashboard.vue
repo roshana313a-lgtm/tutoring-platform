@@ -242,10 +242,10 @@ const roleRatio = computed(() => {
   return { students, instructors: instructorsCount }
 })
 
-const registrationValues = computed(() => trend.value.map((day) => day.count))
+const registrationValues = computed(() => (trend.value ?? []).map((day) => day.count))
 
 const registrationLabels = computed(() =>
-  trend.value.map((day) =>
+  (trend.value ?? []).map((day) =>
     formatDate(day.date, locale.value, { month: 'short', day: 'numeric' }),
   ),
 )
@@ -448,7 +448,7 @@ async function loadTrend(days: 7 | 30 | 90 = 7): Promise<void> {
 
   try {
     const response = await fetchRegistrationTrend(days)
-    trend.value = response.days
+    trend.value = Array.isArray(response?.days) ? response.days : []
   } catch {
     trendError.value = t('errors.registrationTrend')
   } finally {
@@ -565,7 +565,7 @@ onMounted(() => {
             <h3>{{ t('dashboard.admin.charts.registrationsTitle') }}</h3>
             <p>{{ t('dashboard.admin.charts.registrationsSubtitle') }}</p>
           </div>
-          <div class="range-group" role="group" aria-label="بازه زمانی نمودار">
+          <div class="range-group" role="group" :aria-label="t('dashboard.admin.charts.rangeAria')">
             <button
               v-for="days in ([7, 30, 90] as const)"
               :key="days"
@@ -575,7 +575,7 @@ onMounted(() => {
               :data-test="`trend-range-${days}`"
               @click="loadTrend(days)"
             >
-              {{ days }} روز
+              {{ t('dashboard.admin.charts.daysOption', { count: formatNumber(days, locale) }) }}
             </button>
           </div>
         </header>
@@ -738,7 +738,7 @@ onMounted(() => {
           </span>
         </header>
 
-        <p v-if="usersLoading || instructors.length === 0" class="state" data-test="timeline-loading">
+        <p v-if="usersLoading" class="state" data-test="timeline-loading">
           <LoaderCircle :size="16" class="spin" />
           {{ t('dashboard.loading') }}
         </p>
@@ -1358,7 +1358,7 @@ onMounted(() => {
 .recent-table {
   width: 100%;
   border-collapse: collapse;
-  text-align: right;
+  text-align: start;
 }
 
 .recent-table th,

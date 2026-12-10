@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
 import { CheckCircle2, Info, X, AlertCircle } from 'lucide-vue-next'
 import { useToast } from './useToast'
 
+const { t } = useI18n()
 const { toasts, dismiss } = useToast()
 </script>
 
@@ -23,7 +25,7 @@ const { toasts, dismiss } = useToast()
         <button
           type="button"
           class="toast-close"
-          aria-label="بستن"
+          :aria-label="t('common.close')"
           @click="dismiss(toast.id)"
         >
           <X :size="15" />
@@ -37,17 +39,12 @@ const { toasts, dismiss } = useToast()
 .toast-stack {
   position: fixed;
   bottom: 24px;
-  left: 24px;
+  inset-inline-end: 24px;
   z-index: 90;
   display: flex;
   flex-direction: column;
   gap: 10px;
   max-width: min(380px, calc(100vw - 32px));
-}
-
-html[dir='ltr'] .toast-stack {
-  left: auto;
-  right: 24px;
 }
 
 .toast-item {

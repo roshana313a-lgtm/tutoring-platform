@@ -12,7 +12,7 @@ import BaseInput from '../components/BaseInput.vue'
 import { ApiError, http } from '../../../shared/api/http'
 import { useAuthStore } from '../stores/useAuthStore'
 import { authErrorMessage } from '../utils/authErrorMessage'
-import { dashboardLocation } from '../../dashboard/roleDashboard'
+import { dashboardRouteNameForUser } from '../../dashboard/roleDashboard'
 
 const { t } = useI18n()
 
@@ -97,7 +97,7 @@ const onSubmit = handleSubmit(async (values) => {
     await auth.login(values)
     successMessage.value = t('auth.loginSuccess')
     await new Promise((resolve) => setTimeout(resolve, 1000))
-    await router.push(dashboardLocation(auth.user?.role))
+    await router.push({ name: dashboardRouteNameForUser(auth.user) })
   } catch (error) {
     formError.value = t(authErrorMessage(error))
     if (error instanceof ApiError && error.status === 422) {

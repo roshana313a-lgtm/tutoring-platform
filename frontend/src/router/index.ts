@@ -195,6 +195,10 @@ export const routes: RouteRecordRaw[] = [
         },
       },
       {
+        path: 'admin/instructors',
+        redirect: { name: 'dashboard-manage-instructors' },
+      },
+      {
         path: 'users',
         name: 'dashboard-users',
         redirect: { name: 'dashboard-admin-users' },
@@ -284,7 +288,11 @@ router.beforeEach((to) => {
         : true
 
     if (!hasPermAccess && !hasRoleAccess) {
-      return { name: dashboardRouteNameForUser(auth.user) }
+      const targetName = dashboardRouteNameForUser(auth.user)
+      if (targetName === to.name) {
+        return to.name === 'profile' ? true : { name: 'profile' }
+      }
+      return { name: targetName }
     }
   }
   return true

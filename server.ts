@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import bcrypt from 'bcryptjs'
 import express, { type NextFunction, type Request, type Response } from 'express'
@@ -12,6 +12,7 @@ import { z } from 'zod'
 import { seedDatabase } from './backend/seed.js'
 import {
   addFavorite,
+  bookSlotAtomic,
   countActiveAdminsExcluding,
   countUnreadNotifications,
   createNotification,
@@ -53,9 +54,7 @@ import {
   getUserByEmail,
   getUserById,
   getWeakAreaById,
-  hasStudentBookingConflict,
   hasTaxonomyDuplicate,
-  insertBooking,
   insertComplaint,
   insertEvaluation,
   insertHomework,
@@ -76,6 +75,7 @@ import {
   listFavoriteIds,
   listHomework,
   listHomeworkTemplates,
+  listInstructorScheduleIntervals,
   listInstructorTimeOff,
   listMessages,
   listModerationRequests,
@@ -93,6 +93,7 @@ import {
   recordAuditEvent,
   recordBookingHistory,
   removeFavorite,
+  rescheduleBookingAtomic,
   saveNotificationTemplate,
   savePaymentSettings,
   savePlatformSettings,
@@ -127,7 +128,11 @@ import {
   type UserRole,
   type WeakAreaRecord,
 } from './server/store.js'
-import { generateTermClassDates, normalizeDayOfWeek } from './shared/termSchedule.js'
+import {
+  findScheduleConflicts,
+  generateTermClassDates,
+  normalizeDaysOfWeek,
+} from './shared/termSchedule.js'
 
 seedDatabase()
 
@@ -570,6 +575,86 @@ function enrichHomework(hw: HomeworkRecord) {
   }
 }
 
+function calculateBookingGrossAmount(
+  booking: BookingRecord,
+  settings: { default_hourly_rate: number },
+): number {
+  if (booking.status !== 'completed' || booking.is_trial) return 0
+  if (booking.enrollment_id) {
+    const enrollment = getEnrollmentById(booking.enrollment_id)
+    if (enrollment) {
+      const pkg = getPackageById(enrollment.package_id)
+      if (pkg && pkg.total_sessions > 0) {
+        return Math.round((enrollment.amount_paid || pkg.price) / pkg.total_sessions)
+      }
+    }
+  }
+  const instructor = getUserById(booking.instructor_id)
+  const rate = instructor?.hourly_rate || settings.default_hourly_rate || 0
+  const durationHours = Math.max(
+    0.5,
+    (Date.parse(booking.end_at) - Date.parse(booking.start_at)) / 3_600_000 || 1,
+  )
+  return Math.round(rate * durationHours)
+}
+
+function hasValidResumeSignature(ext: string, buffer: Buffer): boolean {
+  if (ext === '.pdf') {
+    return buffer.length >= 5 && buffer.subarray(0, 5).toString('ascii') === '%PDF-'
+  }
+  if (ext === '.doc') {
+    return (
+      buffer.length >= 8 &&
+      buffer[0] === 0xd0 &&
+      buffer[1] === 0xcf &&
+      buffer[2] === 0x11 &&
+      buffer[3] === 0xe0 &&
+      buffer[4] === 0xa1 &&
+      buffer[5] === 0xb1 &&
+      buffer[6] === 0x1a &&
+      buffer[7] === 0xe1
+    )
+  }
+  if (ext === '.docx') {
+    return (
+      buffer.length >= 4 &&
+      buffer[0] === 0x50 &&
+      buffer[1] === 0x4b &&
+      (buffer[2] === 0x03 || buffer[2] === 0x05 || buffer[2] === 0x07) &&
+      (buffer[3] === 0x04 || buffer[3] === 0x06 || buffer[3] === 0x08)
+    )
+  }
+  return false
+}
+
+function isBookingActiveStatus(status: BookingRecord['status']): boolean {
+  return status === 'confirmed' || status === 'rescheduled'
+}
+
+function checkStudentCancellationWindow(
+  startAtIso: string,
+  minHours: number,
+): { ok: true } | { ok: false; code: string; message: string } {
+  const startMs = Date.parse(startAtIso)
+  if (!Number.isFinite(startMs)) return { ok: true }
+  const hoursRemaining = (startMs - Date.now()) / 3_600_000
+  if (hoursRemaining <= 0) {
+    return {
+      ok: false,
+      code: 'SESSION_ALREADY_STARTED',
+      message: 'Cannot modify a session that has already started',
+    }
+  }
+  if (minHours > 0 && hoursRemaining < minHours) {
+    return {
+      ok: false,
+      code: 'CANCELLATION_WINDOW_PASSED',
+      message: `Modifications must be requested at least ${minHours} hours before session start`,
+    }
+  }
+  return { ok: true }
+}
+
 const app = express()
 app.use(express.json())
 
@@ -779,12 +864,14 @@ app.post(
       sendError(res, 422, 'VALIDATION_ERROR', 'Resume must be 5 MB or smaller')
       return
     }
-    const extByMime = ALLOWED_RESUME_TYPES[(file.mimetype || '').toLowerCase()]
+    const mime = (file.mimetype || '').toLowerCase()
+    const extByMime = ALLOWED_RESUME_TYPES[mime]
     const extByName = path.extname(file.originalname || '').toLowerCase()
     const allowedExts = new Set(['.pdf', '.doc', '.docx'])
-    const finalExt = extByMime || (allowedExts.has(extByName) ? extByName : '')
-    if (!finalExt) {
-      sendError(res, 422, 'VALIDATION_ERROR', 'Only PDF, DOC, or DOCX resume files are allowed')
+    const finalExt =
+      extByMime || (mime === 'application/octet-stream' && allowedExts.has(extByName) ? extByName : '')
+    if (!finalExt || !hasValidResumeSignature(finalExt, file.buffer)) {
+      sendError(res, 422, 'VALIDATION_ERROR', 'Only valid PDF, DOC, or DOCX resume files are allowed')
       return
     }
     fs.mkdirSync(RESUMES_DIR, { recursive: true })
@@ -896,15 +983,10 @@ app.get('/api/v1/dashboard/admin/stats', checkPermission('admin:dashboard'), (_r
   ).length
   const completedBookings = allBookings.filter((b) => b.status === 'completed')
   const settings = getPlatformSettings()
-  const totalRevenue = completedBookings.reduce((sum, booking) => {
-    const instructor = getUserById(booking.instructor_id)
-    const rate = instructor?.hourly_rate || settings.default_hourly_rate || 0
-    const durationHours = Math.max(
-      0.5,
-      (Date.parse(booking.end_at) - Date.parse(booking.start_at)) / 3600000 || 1,
-    )
-    return sum + Math.round(rate * durationHours)
-  }, 0)
+  const totalRevenue = completedBookings.reduce(
+    (sum, booking) => sum + calculateBookingGrossAmount(booking, settings),
+    0,
+  )
   const activeUsersCount = users.filter((u) => u.is_active).length
 
   res.json({
@@ -948,16 +1030,17 @@ app.get(
     ).length
 
     const settings = getPlatformSettings()
-    const rate = instructor.hourly_rate || settings.default_hourly_rate
     const commissionRate = settings.commission_rate
-    const grossEarnings = completedBookings.length * rate
+    const grossEarnings = completedBookings.reduce(
+      (sum, booking) => sum + calculateBookingGrossAmount(booking, settings),
+      0,
+    )
     const netEarnings = Math.round(grossEarnings * (1 - commissionRate / 100))
 
     const currentMonthPrefix = new Date().toISOString().slice(0, 7)
-    const monthlyCompletedCount = completedBookings.filter(
-      (b) => b.start_at.slice(0, 7) === currentMonthPrefix,
-    ).length
-    const monthlyGross = monthlyCompletedCount * rate
+    const monthlyGross = completedBookings
+      .filter((b) => b.start_at.slice(0, 7) === currentMonthPrefix)
+      .reduce((sum, booking) => sum + calculateBookingGrossAmount(booking, settings), 0)
     const monthlyEarnings = Math.round(monthlyGross * (1 - commissionRate / 100))
 
     const hoursTaught = Number(
@@ -1226,19 +1309,16 @@ const packageCreateSchema = z.object({
   price: z.number().int().min(0).max(500_000_000),
   duration_minutes: z.number().int().min(15).max(240),
   day_of_week: z
-    .string()
-    .trim()
-    .refine(
-      (v) => {
-        try {
-          normalizeDayOfWeek(v)
-          return true
-        } catch {
-          return false
-        }
-      },
-      { message: 'Invalid day_of_week' },
-    ),
+    .union([z.array(z.string().trim().min(1)).min(1).max(7), z.string().trim().min(1)])
+    .transform((v, ctx) => {
+      try {
+        return normalizeDaysOfWeek(v)
+      } catch {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Invalid day_of_week' })
+        return z.NEVER
+      }
+    }),
+  alternating_weeks: z.boolean().optional().default(false),
   start_time: z.string().trim().regex(/^([01]\d|2[0-3]):([0-5]\d)$/, 'Expected HH:MM time'),
 })
 
@@ -1266,6 +1346,7 @@ app.get('/api/v1/packages', (req, res) => {
         start_time: pkg.start_time,
         total_sessions: pkg.total_sessions,
         duration_minutes: pkg.duration_minutes,
+        alternating_weeks: pkg.alternating_weeks,
       }),
     }))
   res.json(packages)
@@ -1283,6 +1364,28 @@ app.post('/api/v1/packages', checkPermission('instructor:packages'), (req: Authe
     return
   }
 
+  const candidateSessions = generateTermClassDates({
+    day_of_week: parsed.data.day_of_week,
+    start_time: parsed.data.start_time,
+    total_sessions: parsed.data.total_sessions,
+    duration_minutes: parsed.data.duration_minutes,
+    alternating_weeks: parsed.data.alternating_weeks,
+  })
+  const conflicts = findScheduleConflicts(
+    candidateSessions,
+    listInstructorScheduleIntervals(currentUser.id),
+  )
+  if (conflicts.length > 0) {
+    sendError(
+      res,
+      409,
+      'SCHEDULE_CONFLICT',
+      'Selected term schedule conflicts with your existing bookings or time-off blocks',
+      { conflicts },
+    )
+    return
+  }
+
   const pkg = createPackage({
     instructor_id: currentUser.id,
     title: parsed.data.title,
@@ -1291,6 +1394,7 @@ app.post('/api/v1/packages', checkPermission('instructor:packages'), (req: Authe
     duration_minutes: parsed.data.duration_minutes,
     day_of_week: parsed.data.day_of_week,
     start_time: parsed.data.start_time,
+    alternating_weeks: parsed.data.alternating_weeks,
   })
 
   recordAuditEvent({
@@ -1303,6 +1407,7 @@ app.post('/api/v1/packages', checkPermission('instructor:packages'), (req: Authe
       total_sessions: pkg.total_sessions,
       price: pkg.price,
       day_of_week: pkg.day_of_week,
+      alternating_weeks: pkg.alternating_weeks,
       start_time: pkg.start_time,
     },
   })
@@ -1324,7 +1429,8 @@ app.get('/api/v1/instructor/packages', checkPermission('instructor:packages'), (
       ...e,
       package_title: pkg?.title ?? '',
       total_sessions: pkg?.total_sessions ?? 0,
-      day_of_week: pkg?.day_of_week ?? '',
+      day_of_week: pkg?.day_of_week ?? [],
+      alternating_weeks: pkg?.alternating_weeks ?? false,
       start_time: pkg?.start_time ?? '',
       student_name: student?.full_name.trim() || student?.email.split('@')[0] || 'زبان‌آموز',
       student_email: student?.email ?? '',
@@ -1505,15 +1611,21 @@ app.post('/api/v1/student/bookings', checkPermission('student:bookings'), (req: 
     sendError(res, 409, 'SLOT_EXPIRED', 'Cannot book a slot in the past')
     return
   }
-
-  if (hasStudentBookingConflict(student.id, slot.start_at)) {
-    sendError(res, 409, 'BOOKING_CONFLICT', 'You already have a class scheduled at this time')
+  const policy = getPolicyRetentionSettings()
+  if (
+    Number.isFinite(slotStartMs) &&
+    slotStartMs > Date.now() + policy.booking_horizon_days * 86_400_000
+  ) {
+    sendError(
+      res,
+      409,
+      'BOOKING_HORIZON_EXCEEDED',
+      `Bookings are allowed up to ${policy.booking_horizon_days} days in advance`,
+    )
     return
   }
 
   const bookingId = crypto.randomUUID()
-  updateSlotBooking(slot.id, true, bookingId)
-
   const primaryLanguage = instructor.teaching_languages[0] ?? 'زبان'
   const booking: BookingRecord = {
     id: bookingId,
@@ -1540,7 +1652,18 @@ app.post('/api/v1/student/bookings', checkPermission('student:bookings'), (req: 
     ],
     created_at: new Date().toISOString(),
   }
-  insertBooking(booking)
+
+  const booked = bookSlotAtomic({
+    slotId: slot.id,
+    studentId: student.id,
+    instructorId: instructor.id,
+    booking,
+  })
+  if (!booked.ok) {
+    const failed = booked as Extract<typeof booked, { ok: false }>
+    sendError(res, failed.status, failed.code, failed.message)
+    return
+  }
 
   const hasActiveHwForInstructor = listHomework({ studentId: student.id }).some(
     (h) => h.instructor_id === instructor.id && h.status === 'published',
@@ -1588,14 +1711,31 @@ app.patch(
       sendError(res, 404, 'NOT_FOUND', 'Booking not found')
       return
     }
-    if (booking.status === 'completed' || booking.status === 'cancelled_by_student') {
+    if (!isBookingActiveStatus(booking.status)) {
       sendError(res, 409, 'INVALID_TRANSITION', 'Booking cannot be cancelled in its current state')
       return
     }
+    const settings = getPlatformSettings()
+    const windowCheck = checkStudentCancellationWindow(booking.start_at, settings.min_cancellation_hours)
+    if (!windowCheck.ok) {
+      const failed = windowCheck as Extract<typeof windowCheck, { ok: false }>
+      sendError(res, 409, failed.code, failed.message)
+      return
+    }
+
+    const prevStatus = booking.status
     booking.status = 'cancelled_by_student'
     booking.session_status = 'cancelled'
     updateBooking(booking)
     updateSlotBooking(booking.slot_id, false, null)
+
+    recordBookingHistory({
+      booking_id: booking.id,
+      action: 'student_cancel',
+      previous_value: prevStatus,
+      new_value: 'cancelled_by_student',
+      actor: req.currentUser!,
+    })
 
     createNotification({
       user_id: req.currentUser!.id,
@@ -1623,28 +1763,75 @@ app.patch(
       sendError(res, 404, 'NOT_FOUND', 'Booking not found')
       return
     }
-    if (booking.status === 'completed' || booking.status === 'cancelled_by_student') {
+    if (!isBookingActiveStatus(booking.status)) {
       sendError(res, 409, 'INVALID_TRANSITION', 'Booking cannot be rescheduled')
       return
     }
+    const settings = getPlatformSettings()
+    const windowCheck = checkStudentCancellationWindow(booking.start_at, settings.min_cancellation_hours)
+    if (!windowCheck.ok) {
+      const failed = windowCheck as Extract<typeof windowCheck, { ok: false }>
+      sendError(res, 409, failed.code, failed.message)
+      return
+    }
+
     const newSlot = getSlotById(parsed.data.new_slot_id)
     if (!newSlot || newSlot.instructor_id !== booking.instructor_id) {
       sendError(res, 404, 'SLOT_NOT_FOUND', 'New slot not found')
+      return
+    }
+    if (newSlot.id === booking.slot_id) {
+      sendError(res, 409, 'SAME_SLOT', 'Selected slot is already assigned to this booking')
       return
     }
     if (newSlot.is_booked) {
       sendError(res, 409, 'SLOT_UNAVAILABLE', 'Selected slot is already booked')
       return
     }
+    const newSlotStartMs = Date.parse(newSlot.start_at)
+    if (Number.isFinite(newSlotStartMs) && newSlotStartMs <= Date.now()) {
+      sendError(res, 409, 'SLOT_EXPIRED', 'Cannot reschedule to a slot in the past')
+      return
+    }
+    const policy = getPolicyRetentionSettings()
+    if (
+      Number.isFinite(newSlotStartMs) &&
+      newSlotStartMs > Date.now() + policy.booking_horizon_days * 86_400_000
+    ) {
+      sendError(
+        res,
+        409,
+        'BOOKING_HORIZON_EXCEEDED',
+        `Bookings are allowed up to ${policy.booking_horizon_days} days in advance`,
+      )
+      return
+    }
 
-    updateSlotBooking(booking.slot_id, false, null)
-    updateSlotBooking(newSlot.id, true, booking.id)
+    const previousStartAt = booking.start_at
+    const oldSlotId = booking.slot_id
+    const rescheduled = rescheduleBookingAtomic({
+      booking,
+      oldSlotId,
+      newSlot,
+    })
+    if (!rescheduled.ok) {
+      const failed = rescheduled as Extract<typeof rescheduled, { ok: false }>
+      sendError(res, failed.status, failed.code, failed.message)
+      return
+    }
 
     booking.slot_id = newSlot.id
     booking.start_at = newSlot.start_at
     booking.end_at = newSlot.end_at
     booking.status = 'rescheduled'
-    updateBooking(booking)
+
+    recordBookingHistory({
+      booking_id: booking.id,
+      action: 'student_reschedule',
+      previous_value: previousStartAt,
+      new_value: newSlot.start_at,
+      actor: req.currentUser!,
+    })
 
     createNotification({
       user_id: req.currentUser!.id,
@@ -1667,20 +1854,19 @@ app.post(
       sendError(res, 404, 'NOT_FOUND', 'Booking not found')
       return
     }
-    if (booking.status === 'cancelled_by_student') {
-      sendError(res, 409, 'INVALID_TRANSITION', 'Cancelled booking cannot be completed')
+    if (!isBookingActiveStatus(booking.status)) {
+      sendError(res, 409, 'INVALID_TRANSITION', 'Booking cannot be completed in its current state')
       return
     }
     booking.status = 'completed'
     booking.session_status = 'completed'
     booking.attendance = 'present'
-    booking.recording_url = `/media/recordings/${booking.id}.mp4`
     updateBooking(booking)
 
     createNotification({
       user_id: req.currentUser!.id,
       title: 'جلسه آموزشی تکمیل شد',
-      message: 'اکنون می‌توانید به مدرس خود امتیاز دهید و فایل ضبط جلسه را مشاهده کنید.',
+      message: 'اکنون می‌توانید به مدرس خود امتیاز دهید و منابع جلسه را مرور کنید.',
       type: 'booking',
       link: '/dashboard/classes',
     })
@@ -1783,6 +1969,16 @@ app.post(
     }
     const dueMs = new Date(hw.due_at).getTime()
     const isLate = Number.isFinite(dueMs) && Date.now() > dueMs
+    const policy = getPolicyRetentionSettings()
+    if (isLate && policy.late_submission_policy === 'block_after_deadline') {
+      sendError(
+        res,
+        409,
+        'DEADLINE_PASSED',
+        'Homework deadline has passed and late submissions are blocked by policy',
+      )
+      return
+    }
 
     hw.submission_text = parsed.data.submission_text
     hw.submission_file_name = parsed.data.file_name ?? null
@@ -2250,11 +2446,8 @@ app.post(
       sendError(res, 404, 'NOT_FOUND', 'Booking not found')
       return
     }
-    if (
-      booking.status === 'cancelled_by_student' ||
-      booking.status === 'cancelled_by_instructor'
-    ) {
-      sendError(res, 409, 'INVALID_TRANSITION', 'Cancelled booking cannot be completed')
+    if (!isBookingActiveStatus(booking.status)) {
+      sendError(res, 409, 'INVALID_TRANSITION', 'Booking cannot be completed in its current state')
       return
     }
     const bodyAttendance =
@@ -2267,9 +2460,6 @@ app.post(
     booking.session_status = 'completed'
     booking.attendance =
       bodyAttendance ?? (booking.attendance === 'pending' ? 'present' : booking.attendance)
-    if (!booking.recording_url) {
-      booking.recording_url = `/media/recordings/${booking.id}.mp4`
-    }
     updateBooking(booking)
 
     const student = getUserById(booking.student_id)
@@ -2312,14 +2502,22 @@ app.patch(
       sendError(res, 404, 'NOT_FOUND', 'Booking not found')
       return
     }
-    if (booking.status === 'completed' || booking.status === 'cancelled_by_instructor') {
+    if (!isBookingActiveStatus(booking.status)) {
       sendError(res, 409, 'INVALID_TRANSITION', 'Booking cannot be cancelled in its current state')
       return
     }
+    const prevStatus = booking.status
     booking.status = 'cancelled_by_instructor'
     booking.session_status = 'cancelled'
     updateBooking(booking)
     updateSlotBooking(booking.slot_id, false, null)
+    recordBookingHistory({
+      booking_id: booking.id,
+      action: 'instructor_cancel',
+      previous_value: prevStatus,
+      new_value: 'cancelled_by_instructor',
+      actor: req.currentUser!,
+    })
 
     createNotification({
       user_id: booking.student_id,
@@ -2805,11 +3003,14 @@ app.get('/api/v1/instructor/reviews', checkPermission('instructor:reviews'), (re
     moderation_request: allMods.find((m) => m.review_id === r.id) ?? null,
   }))
   const stats = getInstructorRatingStats(instructor.id)
-  const completedCount = listBookings({ instructorId: instructor.id }).filter(
+  const completedBookings = listBookings({ instructorId: instructor.id }).filter(
     (b) => b.status === 'completed',
-  ).length
+  )
   const settings = getPlatformSettings()
-  const gross = completedCount * (instructor.hourly_rate || settings.default_hourly_rate)
+  const gross = completedBookings.reduce(
+    (sum, booking) => sum + calculateBookingGrossAmount(booking, settings),
+    0,
+  )
   const commission = Math.round(gross * (settings.commission_rate / 100))
 
   res.json({
@@ -2817,7 +3018,7 @@ app.get('/api/v1/instructor/reviews', checkPermission('instructor:reviews'), (re
     review_count: stats.review_count,
     reviews,
     earnings: {
-      completed_sessions: completedCount,
+      completed_sessions: completedBookings.length,
       hourly_rate: instructor.hourly_rate || settings.default_hourly_rate,
       gross_amount: gross,
       commission_rate: settings.commission_rate,
@@ -3925,10 +4126,7 @@ app.get('/api/v1/admin/analytics/summary', checkPermission('admin:analytics:view
   const settings = getPlatformSettings()
   let grossRevenue = 0
   for (const b of allBookings) {
-    if (b.status === 'completed' && !b.is_trial) {
-      const inst = getUserById(b.instructor_id)
-      grossRevenue += inst?.hourly_rate || settings.default_hourly_rate
-    }
+    grossRevenue += calculateBookingGrossAmount(b, settings)
   }
   const commissionRevenue = Math.round((grossRevenue * settings.commission_rate) / 100)
   const netInstructorPayouts = Math.max(0, grossRevenue - commissionRevenue)
@@ -4058,7 +4256,7 @@ app.get('/api/v1/admin/export/:exportType', checkPermission('admin:export'), (re
     for (const b of listBookings()) {
       if (b.status !== 'completed') continue
       const eb = enrichBooking(b)
-      const gross = b.is_trial ? 0 : eb.instructor_rate || settings.default_hourly_rate
+      const gross = calculateBookingGrossAmount(b, settings)
       const comm = Math.round((gross * settings.commission_rate) / 100)
       rows.push(
         [b.id, eb.instructor_name, eb.student_name, b.start_at, gross, comm, Math.max(0, gross - comm)]
@@ -4136,7 +4334,15 @@ async function startServer(): Promise<void> {
   })
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start server:', err)
-  process.exit(1)
-})
+export { app, startServer }
+
+const isDirectServerRun =
+  typeof process.argv[1] === 'string' &&
+  import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
+
+if (isDirectServerRun && !process.env.VITEST) {
+  startServer().catch((err) => {
+    console.error('Failed to start server:', err)
+    process.exit(1)
+  })
+}
