@@ -1149,6 +1149,7 @@ h1 {
 
   .dashboard-shell {
     margin-inline-start: 0;
+    min-width: 0;
   }
 
   .topbar {
@@ -1170,14 +1171,26 @@ h1 {
     width: 100%;
   }
 
+  .sidebar-link,
+  .logout-button {
+    min-height: 44px;
+  }
+
+  .icon-button {
+    width: 44px;
+    height: 44px;
+  }
+
   .dashboard-content {
-    padding: 20px 18px;
+    padding: 16px;
+    min-width: 0;
   }
 }
 
 @media (max-width: 600px) {
   .language-switcher {
-    padding: 6px 8px;
+    min-height: 44px;
+    padding: 6px 10px;
   }
 
   .user-meta,
@@ -1186,7 +1199,7 @@ h1 {
   }
 
   .logout-button {
-    padding: 7px 10px;
+    padding: 8px 12px;
     font-size: var(--font-size-xs);
   }
 }

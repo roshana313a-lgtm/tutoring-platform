@@ -1,26 +1,32 @@
 import { expect, test } from '@playwright/test'
 
 test.describe('Term-Based Enrollment Flow', () => {
-  test('Instructor creates a term package and Student enrolls with simulated payment', async ({
+  test('Instructor creates a multi-day alternating term package and Student enrolls with simulated payment', async ({
     page,
   }) => {
     const termTitle = 'ترم پاییز — مکالمه تخصصی'
 
-    // 1. Instructor creates a new term package
+    // 1. Instructor creates a new multi-day alternating term package
     await page.goto('/login')
     await page.locator('input[name="email"]').fill('sara@institute.com')
     await page.locator('input[name="password"]').fill('Password123!')
     await page.locator('button[type="submit"]').click()
     await expect(page).toHaveURL(/\/dashboard\/instructor$/, { timeout: 15_000 })
 
-    await page.locator('a[href="/dashboard/instructor/packages"]').first().click()
+    // Verify InstructorDashboard has quick Packages link & clickable KPI cards
+    await expect(page.locator('[data-test="hero-manage-packages"]')).toBeVisible()
+    await page.locator('[data-test="hero-manage-packages"]').click()
     await expect(page).toHaveURL(/\/dashboard\/instructor\/packages$/)
     await expect(page.locator('[data-test="instructor-packages-page"]')).toBeVisible()
 
     await page.locator('[data-test="pkg-title"]').fill(termTitle)
     await page.locator('[data-test="pkg-sessions"]').fill('8')
     await page.locator('[data-test="pkg-duration"]').fill('60')
-    await page.locator('[data-test="pkg-day"]').selectOption('Tuesday')
+    // Uncheck default Monday and check Tuesday + Thursday
+    await page.locator('[data-test="pkg-day-Monday"]').uncheck()
+    await page.locator('[data-test="pkg-day-Tuesday"]').check()
+    await page.locator('[data-test="pkg-day-Thursday"]').check()
+    await page.locator('[data-test="pkg-alternating"]').check()
     await page.locator('[data-test="pkg-time"]').fill('20:30')
     await page.locator('[data-test="pkg-price"]').fill('2800000')
     await page.locator('[data-test="pkg-submit"]').click()
@@ -64,7 +70,7 @@ test.describe('Term-Based Enrollment Flow', () => {
     await expect(enrollModal.locator('[data-test="term-enroll-success"]')).toBeVisible()
     await enrollModal.locator('[data-test="term-go-classes"]').click()
 
-    // 4. Verify all 8 weekly sessions appear in My Classes and persist across reload
+    // 4. Verify all 8 sessions appear in My Classes and persist across reload
     await expect(page).toHaveURL(/\/dashboard\/classes$/)
     await expect(page.locator('[data-test="student-classes-page"]')).toBeVisible()
 
@@ -75,5 +81,15 @@ test.describe('Term-Based Enrollment Flow', () => {
 
     await page.reload()
     await expect(termClassBadges).toHaveCount(8)
+
+    // 5. Mobile responsiveness sanity check (390x844, zero horizontal overflow)
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto('/dashboard/student')
+    await expect(page.locator('[data-test="student-dashboard"]')).toBeVisible()
+    const hasOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth + 1,
+    )
+    expect(hasOverflow).toBe(false)
   })
 })
+

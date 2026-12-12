@@ -23,6 +23,7 @@ import {
 } from 'lucide-vue-next'
 
 import { formatNumber } from '../../../i18n/format'
+import { ApiError } from '../../../shared/api/http'
 import { resolveMediaUrl } from '../../../shared/api/media'
 import { useToast } from '../../../shared/ui/useToast'
 import { useAuthStore } from '../../auth/stores/useAuthStore'
@@ -179,8 +180,12 @@ async function handleCancel(booking: StudentBooking): Promise<void> {
     const updated = await cancelBooking(booking.id)
     bookings.value = bookings.value.map((b) => (b.id === updated.id ? updated : b))
     toast.info(t('student.classes.messages.cancelled'))
-  } catch {
-    toast.error(t('errors.action'))
+  } catch (err) {
+    if (err instanceof ApiError && err.code === 'CANCELLATION_WINDOW_PASSED') {
+      toast.error(t('student.booking.cancellationWindowError'))
+    } else {
+      toast.error(t('errors.action'))
+    }
   }
 }
 
@@ -215,8 +220,24 @@ async function confirmReschedule(): Promise<void> {
     bookings.value = bookings.value.map((b) => (b.id === updated.id ? updated : b))
     rescheduleTarget.value = null
     toast.success(t('student.classes.messages.rescheduled'))
-  } catch {
-    toast.error(t('student.booking.conflict'))
+  } catch (err) {
+    if (err instanceof ApiError) {
+      if (err.code === 'CANCELLATION_WINDOW_PASSED') {
+        toast.error(t('student.booking.cancellationWindowError'))
+      } else if (err.code === 'SLOT_UNAVAILABLE') {
+        toast.error(t('student.booking.slotUnavailableError'))
+      } else if (err.code === 'SLOT_EXPIRED') {
+        toast.error(t('student.booking.slotExpiredError'))
+      } else if (err.code === 'BOOKING_HORIZON_EXCEEDED') {
+        toast.error(t('student.booking.horizonExceededError'))
+      } else if (err.code === 'TIME_OFF_CONFLICT') {
+        toast.error(t('student.booking.timeOffConflictError'))
+      } else {
+        toast.error(t('student.booking.conflict'))
+      }
+    } else {
+      toast.error(t('student.booking.conflict'))
+    }
   } finally {
     rescheduleSubmitting.value = false
   }
@@ -1434,5 +1455,25 @@ onBeforeUnmount(() => {
   background: var(--bg);
   color: var(--text);
   font-size: var(--font-size-xs);
+}
+
+@media (max-width: 600px) {
+  .tab-btn,
+  .primary-btn,
+  .ghost-btn,
+  .danger-btn,
+  .slot-choice {
+    min-height: 44px;
+  }
+
+  .icon-close,
+  .star-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .modal-card {
+    padding: 18px 16px;
+  }
 }
 </style>

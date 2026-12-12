@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   CalendarClock,
@@ -11,10 +11,12 @@ import {
 } from 'lucide-vue-next'
 
 import { formatDate, formatNumber } from '../../../i18n/format'
+import { ApiError } from '../../../shared/api/http'
 import { useToast } from '../../../shared/ui/useToast'
 import {
   createInstructorPackage,
   fetchInstructorPackages,
+  formatPackageSchedule,
   type DayOfWeek,
   type InstructorPackageEnrollment,
   type TermPackage,
@@ -45,16 +47,36 @@ const form = reactive<{
   total_sessions: number
   price: number
   duration_minutes: number
-  day_of_week: DayOfWeek
+  day_of_week: DayOfWeek[]
+  alternating_weeks: boolean
   start_time: string
 }>({
   title: '',
   total_sessions: 8,
   price: 3200000,
   duration_minutes: 60,
-  day_of_week: 'Monday',
+  day_of_week: ['Monday'],
+  alternating_weeks: false,
   start_time: '18:00',
 })
+
+const schedulePreview = computed(() => {
+  if (form.day_of_week.length === 0) {
+    return t('instructor.packages.noDaysSelectedError')
+  }
+  const orderedDays = DAYS.filter((d) => form.day_of_week.includes(d))
+  return formatPackageSchedule(orderedDays, form.start_time, form.alternating_weeks, t, locale.value)
+})
+
+function formatConflictDate(err: ApiError): string {
+  const details = err.details as { conflicts?: Array<{ start_at?: string }> } | undefined
+  const firstIso = details?.conflicts?.[0]?.start_at
+  if (!firstIso) return ''
+  return new Intl.DateTimeFormat(locale.value === 'fa' ? 'fa-IR' : 'en-US', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(new Date(firstIso))
+}
 
 async function load(): Promise<void> {
   loading.value = true
@@ -76,6 +98,12 @@ async function handleCreate(): Promise<void> {
   const totalSessions = Number(form.total_sessions)
   const price = Number(form.price)
   const durationMinutes = Number(form.duration_minutes)
+  const selectedDays = DAYS.filter((d) => form.day_of_week.includes(d))
+
+  if (selectedDays.length === 0) {
+    formError.value = t('instructor.packages.noDaysSelectedError')
+    return
+  }
 
   if (
     title.length < 3 ||
@@ -100,15 +128,23 @@ async function handleCreate(): Promise<void> {
       total_sessions: totalSessions,
       price,
       duration_minutes: durationMinutes,
-      day_of_week: form.day_of_week,
+      day_of_week: selectedDays,
+      alternating_weeks: form.alternating_weeks,
       start_time: form.start_time,
     })
     packages.value = [created, ...packages.value]
     form.title = ''
     toast.success(t('instructor.packages.createdSuccess'))
-  } catch {
-    formError.value = t('errors.action')
-    toast.error(t('errors.action'))
+  } catch (err) {
+    if (err instanceof ApiError && err.code === 'SCHEDULE_CONFLICT') {
+      const dateStr = formatConflictDate(err)
+      formError.value = t('instructor.packages.scheduleConflictError', {
+        date: dateStr || form.start_time,
+      })
+    } else {
+      formError.value = t('errors.action')
+    }
+    toast.error(formError.value)
   } finally {
     submitting.value = false
   }
@@ -130,7 +166,7 @@ onMounted(() => {
       <div class="banner-stat">
         <Layers :size="20" aria-hidden="true" />
         <div>
-          <strong>{{ formatNumber(packages.length, locale) }}</strong>
+          <strong class="tabular">{{ formatNumber(packages.length, locale) }}</strong>
           <span>{{ t('instructor.packages.activeTermsTitle') }}</span>
         </div>
       </div>
@@ -184,33 +220,57 @@ onMounted(() => {
             </label>
           </div>
 
-          <div class="field-row">
-            <label class="field">
-              <span>{{ t('instructor.packages.dayOfWeekLabel') }}</span>
-              <select v-model="form.day_of_week" data-test="pkg-day">
-                <option v-for="day in DAYS" :key="day" :value="day">
-                  {{ t(`student.packages.days.${day}`) }}
-                </option>
-              </select>
-            </label>
+          <div class="field">
+            <span>{{ t('instructor.packages.dayOfWeekLabel') }}</span>
+            <div class="days-checkbox-grid" data-test="pkg-days">
+              <label
+                v-for="day in DAYS"
+                :key="day"
+                class="day-chip"
+                :class="{ 'is-selected': form.day_of_week.includes(day) }"
+              >
+                <input
+                  v-model="form.day_of_week"
+                  type="checkbox"
+                  :value="day"
+                  :data-test="`pkg-day-${day}`"
+                />
+                <span>{{ t(`student.packages.days.${day}`) }}</span>
+              </label>
+            </div>
+          </div>
 
+          <div class="field-row">
             <label class="field">
               <span>{{ t('instructor.packages.startTimeLabel') }}</span>
               <input v-model="form.start_time" type="time" required data-test="pkg-time" />
             </label>
+
+            <label class="field">
+              <span>{{ t('instructor.packages.priceLabel') }}</span>
+              <input
+                v-model.number="form.price"
+                type="number"
+                required
+                min="0"
+                step="50000"
+                data-test="pkg-price"
+              />
+            </label>
           </div>
 
-          <label class="field">
-            <span>{{ t('instructor.packages.priceLabel') }}</span>
-            <input
-              v-model.number="form.price"
-              type="number"
-              required
-              min="0"
-              step="50000"
-              data-test="pkg-price"
-            />
+          <label class="toggle-card">
+            <input v-model="form.alternating_weeks" type="checkbox" data-test="pkg-alternating" />
+            <div class="toggle-copy">
+              <strong>{{ t('instructor.packages.alternatingWeeksLabel') }}</strong>
+              <span>{{ t('instructor.packages.alternatingWeeksHint') }}</span>
+            </div>
           </label>
+
+          <p class="schedule-preview" data-test="pkg-schedule-preview">
+            <strong>{{ t('instructor.packages.schedulePreviewLabel') }}</strong>
+            <span>{{ schedulePreview }}</span>
+          </p>
 
           <p v-if="formError" class="inline-error" role="alert" data-test="pkg-form-error">
             {{ formError }}
@@ -267,14 +327,17 @@ onMounted(() => {
 
               <p class="pkg-schedule">
                 {{
-                  t('student.packages.weeklySchedule', {
-                    day: t(`student.packages.days.${pkg.day_of_week}`),
-                    time: pkg.start_time,
-                  })
+                  formatPackageSchedule(
+                    pkg.day_of_week,
+                    pkg.start_time,
+                    pkg.alternating_weeks,
+                    t,
+                    locale,
+                  )
                 }}
               </p>
 
-              <div class="pkg-meta">
+              <div class="pkg-meta tabular">
                 <span>
                   {{ formatNumber(pkg.total_sessions, locale) }}
                   {{ t('instructor.packages.sessionsUnit') }}
@@ -289,7 +352,7 @@ onMounted(() => {
                 </span>
               </div>
 
-              <div class="pkg-price">
+              <div class="pkg-price tabular">
                 {{ formatNumber(pkg.price, locale) }} {{ t('common.currency') }}
               </div>
             </article>
@@ -325,10 +388,10 @@ onMounted(() => {
 
               <div class="enrollment-meta">
                 <span class="paid-badge">{{ t('instructor.packages.paidStatus') }}</span>
-                <strong>
+                <strong class="tabular">
                   {{ formatNumber(item.amount_paid, locale) }} {{ t('common.currency') }}
                 </strong>
-                <span class="muted">
+                <span class="muted tabular">
                   {{ formatDate(item.created_at, locale) }} · {{ item.payment_reference }}
                 </span>
               </div>
@@ -345,6 +408,10 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 20px;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
 }
 
 .page-banner {
@@ -403,7 +470,7 @@ onMounted(() => {
 
 .workspace-grid {
   display: grid;
-  grid-template-columns: 380px minmax(0, 1fr);
+  grid-template-columns: 400px minmax(0, 1fr);
   gap: 20px;
   align-items: start;
 }
@@ -412,6 +479,7 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 20px;
+  min-width: 0;
 }
 
 .panel {
@@ -420,6 +488,7 @@ onMounted(() => {
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow);
   border-top: 2px solid var(--primary);
+  min-width: 0;
 }
 
 .panel h3 {
@@ -470,11 +539,99 @@ onMounted(() => {
   border-color: var(--primary);
 }
 
+.days-checkbox-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(105px, 1fr));
+  gap: 8px;
+}
+
+.day-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 40px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease;
+}
+
+.day-chip input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
+.day-chip.is-selected {
+  border-color: var(--primary);
+  background: var(--primary-light);
+  color: var(--primary);
+}
+
+.toggle-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  cursor: pointer;
+}
+
+.toggle-card input {
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  accent-color: var(--primary);
+  flex: none;
+}
+
+.toggle-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.toggle-copy strong {
+  color: var(--text);
+  font-size: var(--font-size-xs);
+}
+
+.toggle-copy span {
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.schedule-preview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px dashed rgba(31, 111, 92, 0.35);
+  border-radius: var(--radius);
+  background: var(--primary-light);
+  color: var(--primary);
+  font-size: var(--font-size-xs);
+}
+
 .primary-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
+  min-height: 44px;
   padding: 11px 18px;
   border: 1px solid var(--primary);
   border-radius: var(--radius);
@@ -523,6 +680,7 @@ onMounted(() => {
   color: var(--error);
   font-size: var(--font-size-xs);
   font-weight: 600;
+  line-height: 1.6;
 }
 
 .empty-box {
@@ -580,6 +738,7 @@ onMounted(() => {
   margin: 0;
   color: var(--text-muted);
   font-size: var(--font-size-xs);
+  line-height: 1.6;
 }
 
 .pkg-meta {
@@ -619,6 +778,7 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
 }
 
 .enrollment-pkg {
@@ -648,6 +808,7 @@ onMounted(() => {
 .muted {
   color: var(--text-muted);
   font-size: 11px;
+  word-break: break-word;
 }
 
 @media (max-width: 960px) {
@@ -657,6 +818,28 @@ onMounted(() => {
 
   .enrollment-meta {
     align-items: flex-start;
+  }
+}
+
+@media (max-width: 600px) {
+  .page-banner {
+    padding: 18px;
+  }
+
+  .panel {
+    padding: 18px 16px;
+  }
+
+  .field-row {
+    grid-template-columns: 1fr;
+  }
+
+  .day-chip {
+    min-height: 44px;
+  }
+
+  .primary-btn {
+    width: 100%;
   }
 }
 </style>

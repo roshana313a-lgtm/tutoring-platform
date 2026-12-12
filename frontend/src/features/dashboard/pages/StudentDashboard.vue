@@ -1405,6 +1405,10 @@ html[dir='ltr'] .countdown-box {
 }
 
 @media (max-width: 600px) {
+  .hero-card {
+    padding: 20px 18px;
+  }
+
   .hero-top {
     align-items: flex-start;
     flex-direction: column;
@@ -1415,8 +1419,19 @@ html[dir='ltr'] .countdown-box {
     align-items: flex-start;
   }
 
-  .instructor-card {
+  .hw-mini-item,
+  .instructor-card,
+  .weak-strip {
     flex-wrap: wrap;
+  }
+
+  .cta-button,
+  .instructor-action,
+  .panel-link,
+  .weak-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
   }
 }
 

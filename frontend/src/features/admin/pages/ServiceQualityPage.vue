@@ -1188,4 +1188,25 @@ onBeforeUnmount(() => {
   gap: 8px;
   font-size: var(--font-size-xs);
 }
+
+@media (max-width: 600px) {
+  .panel {
+    padding: 18px 16px;
+  }
+
+  .tab-btn,
+  .action,
+  .select-control {
+    min-height: 44px;
+  }
+
+  .close-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .modal-actions {
+    flex-wrap: wrap;
+  }
+}
 </style>

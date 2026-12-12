@@ -674,9 +674,9 @@ onMounted(() => {
         <p v-else-if="usersError" class="state state-error" role="alert" data-test="recent-error">
           {{ usersError }}
         </p>
-        <p v-else-if="recentUsers.length === 0" class="state" data-test="recent-empty">
+        <div v-else-if="recentUsers.length === 0" class="empty-box" data-test="recent-empty">
           {{ t('dashboard.admin.recent.empty') }}
-        </p>
+        </div>
 
         <div v-else class="table-scroll">
           <table class="recent-table">
@@ -742,9 +742,9 @@ onMounted(() => {
           <LoaderCircle :size="16" class="spin" />
           {{ t('dashboard.loading') }}
         </p>
-        <p v-else-if="timeline.length === 0" class="state" data-test="timeline-empty">
+        <div v-else-if="timeline.length === 0" class="empty-box" data-test="timeline-empty">
           {{ t('dashboard.admin.timeline.empty') }}
-        </p>
+        </div>
 
         <ol v-else class="timeline">
           <li v-for="item in timeline" :key="item.id" class="timeline-item" data-test="activity-item">
@@ -1286,7 +1286,8 @@ onMounted(() => {
 }
 
 .range-btn {
-  padding: 4px 10px;
+  min-height: 36px;
+  padding: 6px 12px;
   border: 0;
   border-radius: 7px;
   background: transparent;
@@ -1335,6 +1336,16 @@ onMounted(() => {
   padding: 32px 0;
   color: var(--text-muted);
   font-size: var(--font-size-sm);
+}
+
+.empty-box {
+  margin: 16px 0 8px;
+  padding: 24px 16px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  color: var(--text-muted);
+  font-size: var(--font-size-xs);
+  text-align: center;
 }
 
 .state-error {
@@ -1595,7 +1606,7 @@ onMounted(() => {
 
 @media (max-width: 600px) {
   .hero {
-    padding: 20px;
+    padding: 20px 18px;
   }
 
   .hero-top {
@@ -1605,6 +1616,26 @@ onMounted(() => {
 
   .hero-side {
     align-items: flex-start;
+  }
+
+  .panel {
+    padding: 18px 16px 12px;
+  }
+
+  .panel-head {
+    flex-wrap: wrap;
+  }
+
+  .range-btn {
+    min-height: 44px;
+    padding: 8px 14px;
+  }
+
+  .alert-cta,
+  .panel-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
   }
 
   .alert-center {

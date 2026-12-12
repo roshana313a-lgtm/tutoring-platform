@@ -8,6 +8,7 @@ import {
   findScheduleConflicts,
   generateTermClassDates,
   intervalsOverlap,
+  normalizeDaysOfWeek,
 } from '../../../shared/termSchedule'
 import { useAuthStore } from '../../src/features/auth/stores/useAuthStore'
 import InstructorPackagesPage from '../../src/features/instructor/pages/InstructorPackagesPage.vue'
@@ -21,14 +22,19 @@ const mockFetchPublicPackages = vi.fn()
 const mockFetchStudentEnrollments = vi.fn()
 const mockEnrollInPackage = vi.fn()
 const mockFetchInstructor = vi.fn()
+const mockCreateBooking = vi.fn()
 
-vi.mock('../../src/features/packages/api/packages', () => ({
-  createInstructorPackage: (...args: unknown[]) => mockCreatePackage(...args),
-  fetchInstructorPackages: (...args: unknown[]) => mockFetchInstructorPackages(...args),
-  fetchPublicPackages: (...args: unknown[]) => mockFetchPublicPackages(...args),
-  fetchStudentEnrollments: (...args: unknown[]) => mockFetchStudentEnrollments(...args),
-  enrollInPackage: (...args: unknown[]) => mockEnrollInPackage(...args),
-}))
+vi.mock('../../src/features/packages/api/packages', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/features/packages/api/packages')>()
+  return {
+    ...actual,
+    createInstructorPackage: (...args: unknown[]) => mockCreatePackage(...args),
+    fetchInstructorPackages: (...args: unknown[]) => mockFetchInstructorPackages(...args),
+    fetchPublicPackages: (...args: unknown[]) => mockFetchPublicPackages(...args),
+    fetchStudentEnrollments: (...args: unknown[]) => mockFetchStudentEnrollments(...args),
+    enrollInPackage: (...args: unknown[]) => mockEnrollInPackage(...args),
+  }
+})
 
 vi.mock('../../src/features/instructors/api/instructors', () => ({
   fetchInstructors: vi.fn().mockResolvedValue([]),
@@ -39,7 +45,7 @@ vi.mock('../../src/features/student/api/student', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/features/student/api/student')>()
   return {
     ...actual,
-    createBooking: vi.fn(),
+    createBooking: (...args: unknown[]) => mockCreateBooking(...args),
     toggleFavoriteInstructor: vi.fn(),
   }
 })
@@ -86,6 +92,63 @@ describe('Term schedule generator & conflict detection', () => {
     expect(sessions).toHaveLength(10)
     expect(sessions[0]?.start_at).toBe('2026-12-14T14:30:00.000Z')
     expect(sessions[9]?.start_at).toBe('2027-02-15T14:30:00.000Z')
+  })
+
+  it('generates 8 chronological sessions across multiple days per week (4 weeks x 2 days)', () => {
+    // Reference: Sunday 2026-12-06 08:00 UTC (11:30 Tehran)
+    const fromDate = new Date('2026-12-06T08:00:00.000Z')
+    const sessions = generateTermClassDates({
+      day_of_week: ['Monday', 'Wednesday'],
+      start_time: '18:00',
+      total_sessions: 8,
+      duration_minutes: 60,
+      fromDate,
+      timezoneOffsetMinutes: 210,
+    })
+
+    expect(sessions).toHaveLength(8)
+    // Week 1: Mon Dec 7 & Wed Dec 9
+    expect(sessions[0]?.start_at).toBe('2026-12-07T14:30:00.000Z')
+    expect(sessions[1]?.start_at).toBe('2026-12-09T14:30:00.000Z')
+    // Week 2: Mon Dec 14 & Wed Dec 16
+    expect(sessions[2]?.start_at).toBe('2026-12-14T14:30:00.000Z')
+    expect(sessions[3]?.start_at).toBe('2026-12-16T14:30:00.000Z')
+    // Week 4 ends on Wed Dec 30
+    expect(sessions[7]?.start_at).toBe('2026-12-30T14:30:00.000Z')
+  })
+
+  it('supports alternating_weeks (odd/even cycle scheduling) with multiple days', () => {
+    // Reference: Sunday 2026-12-06 08:00 UTC (11:30 Tehran)
+    const fromDate = new Date('2026-12-06T08:00:00.000Z')
+    const sessions = generateTermClassDates({
+      day_of_week: ['Monday', 'Wednesday'],
+      start_time: '18:00',
+      total_sessions: 6,
+      duration_minutes: 60,
+      alternating_weeks: true,
+      fromDate,
+      timezoneOffsetMinutes: 210,
+    })
+
+    expect(sessions).toHaveLength(6)
+    // Cycle 0: Mon Dec 7, Wed Dec 9
+    expect(sessions[0]?.start_at).toBe('2026-12-07T14:30:00.000Z')
+    expect(sessions[1]?.start_at).toBe('2026-12-09T14:30:00.000Z')
+    // Skips Dec 14 & Dec 16 (Cycle 1) -> Cycle 2: Mon Dec 21, Wed Dec 23
+    expect(sessions[2]?.start_at).toBe('2026-12-21T14:30:00.000Z')
+    expect(sessions[3]?.start_at).toBe('2026-12-23T14:30:00.000Z')
+    // Skips Dec 28 & Dec 30 (Cycle 3) -> Cycle 4: Mon Jan 4, Wed Jan 6
+    expect(sessions[4]?.start_at).toBe('2027-01-04T14:30:00.000Z')
+    expect(sessions[5]?.start_at).toBe('2027-01-06T14:30:00.000Z')
+  })
+
+  it('normalizes legacy strings, JSON arrays, and multiple days cleanly', () => {
+    expect(normalizeDaysOfWeek('Thursday')).toEqual(['Thursday'])
+    expect(normalizeDaysOfWeek('["Wednesday","Saturday","Wednesday"]')).toEqual([
+      'Saturday',
+      'Wednesday',
+    ])
+    expect(() => normalizeDaysOfWeek([])).toThrow()
   })
 
   it('detects double-booking conflicts and ignores cancelled sessions', () => {
@@ -139,7 +202,7 @@ describe('InstructorPackagesPage & InstructorDetailPage term flows', () => {
     clearStoredToken()
   })
 
-  it('allows an instructor to create a new term package and displays it', async () => {
+  it('allows an instructor to create a multi-day alternating term package and handles validation & 409 conflicts', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
     useAuthStore(pinia).user = {
@@ -156,19 +219,26 @@ describe('InstructorPackagesPage & InstructorDetailPage term flows', () => {
       packages: [],
       enrollments: [],
     })
-    mockCreatePackage.mockResolvedValue({
-      id: 'pkg-1',
-      instructor_id: 'inst-1',
-      title: 'ترم تابستان آیلتس',
-      total_sessions: 8,
-      price: 3200000,
-      duration_minutes: 90,
-      day_of_week: 'Monday',
-      start_time: '18:00',
-      is_active: true,
-      enrolled_count: 0,
-      created_at: '2026-12-08T10:00:00Z',
-    })
+    mockCreatePackage
+      .mockRejectedValueOnce(
+        new ApiError(409, 'SCHEDULE_CONFLICT', 'Conflict', {
+          conflicts: [{ start_at: '2026-12-09T14:30:00.000Z' }],
+        }),
+      )
+      .mockResolvedValueOnce({
+        id: 'pkg-1',
+        instructor_id: 'inst-1',
+        title: 'ترم تابستان آیلتس',
+        total_sessions: 8,
+        price: 3200000,
+        duration_minutes: 90,
+        day_of_week: ['Monday', 'Wednesday'],
+        alternating_weeks: true,
+        start_time: '18:00',
+        is_active: true,
+        enrolled_count: 0,
+        created_at: '2026-12-08T10:00:00Z',
+      })
 
     const wrapper = mount(InstructorPackagesPage, {
       global: { plugins: [pinia] },
@@ -177,28 +247,45 @@ describe('InstructorPackagesPage & InstructorDetailPage term flows', () => {
 
     expect(wrapper.find('[data-test="packages-empty"]').exists()).toBe(true)
 
+    // Unchecking default Monday leaves 0 days -> triggers client validation error
     await wrapper.get('[data-test="pkg-title"]').setValue('ترم تابستان آیلتس')
+    await wrapper.get('[data-test="pkg-day-Monday"]').setValue(false)
+    await wrapper.get('[data-test="create-package-form"]').trigger('submit')
+    await flushPromises()
+    expect(wrapper.find('[data-test="pkg-form-error"]').exists()).toBe(true)
+    expect(mockCreatePackage).not.toHaveBeenCalled()
+
+    // Select Monday + Wednesday + Alternating Weeks
+    await wrapper.get('[data-test="pkg-day-Monday"]').setValue(true)
+    await wrapper.get('[data-test="pkg-day-Wednesday"]').setValue(true)
+    await wrapper.get('[data-test="pkg-alternating"]').setValue(true)
     await wrapper.get('[data-test="pkg-sessions"]').setValue(8)
     await wrapper.get('[data-test="pkg-duration"]').setValue(90)
-    await wrapper.get('[data-test="pkg-day"]').setValue('Monday')
     await wrapper.get('[data-test="pkg-time"]').setValue('18:00')
     await wrapper.get('[data-test="pkg-price"]').setValue(3200000)
 
+    // First submit returns 409 SCHEDULE_CONFLICT
+    await wrapper.get('[data-test="create-package-form"]').trigger('submit')
+    await flushPromises()
+    expect(wrapper.find('[data-test="pkg-form-error"]').exists()).toBe(true)
+
+    // Second submit succeeds
     await wrapper.get('[data-test="create-package-form"]').trigger('submit')
     await flushPromises()
 
-    expect(mockCreatePackage).toHaveBeenCalledWith({
+    expect(mockCreatePackage).toHaveBeenLastCalledWith({
       title: 'ترم تابستان آیلتس',
       total_sessions: 8,
       price: 3200000,
       duration_minutes: 90,
-      day_of_week: 'Monday',
+      day_of_week: ['Monday', 'Wednesday'],
+      alternating_weeks: true,
       start_time: '18:00',
     })
     expect(wrapper.text()).toContain('ترم تابستان آیلتس')
   })
 
-  it('displays instructor term packages and handles student enrollment + conflict error', async () => {
+  it('displays instructor term packages, handles enrollment conflicts, and surfaces clear single-slot unavailable errors', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
     useAuthStore(pinia).user = {
@@ -218,7 +305,8 @@ describe('InstructorPackagesPage & InstructorDetailPage term flows', () => {
       total_sessions: 8,
       price: 3600000,
       duration_minutes: 60,
-      day_of_week: 'Thursday' as const,
+      day_of_week: ['Saturday', 'Thursday'] as ('Saturday' | 'Thursday')[],
+      alternating_weeks: true,
       start_time: '10:00',
       is_active: true,
       enrolled_count: 1,
@@ -237,13 +325,24 @@ describe('InstructorPackagesPage & InstructorDetailPage term flows', () => {
       years_of_experience: 8,
       education_level: 'کارشناسی ارشد',
       is_favorite: false,
-      availability_slots: [],
+      availability_slots: [
+        {
+          id: 'slot-1',
+          start_at: '2027-01-10T10:00:00.000Z',
+          end_at: '2027-01-10T11:00:00.000Z',
+          is_booked: false,
+        },
+      ],
       packages: [samplePackage],
       reviews: [],
     })
     mockFetchStudentEnrollments.mockResolvedValue([])
     mockEnrollInPackage
-      .mockRejectedValueOnce(new ApiError(409, 'SCHEDULE_CONFLICT', 'Conflict'))
+      .mockRejectedValueOnce(
+        new ApiError(409, 'SCHEDULE_CONFLICT', 'Conflict', {
+          conflicts: [{ start_at: '2026-12-10T06:30:00.000Z' }],
+        }),
+      )
       .mockResolvedValueOnce({
         enrollment: {
           id: 'enr-1',
@@ -263,6 +362,7 @@ describe('InstructorPackagesPage & InstructorDetailPage term flows', () => {
           reference: 'PAY-1234ABCD',
         },
       })
+    mockCreateBooking.mockRejectedValueOnce(new ApiError(409, 'SLOT_UNAVAILABLE', 'Slot already booked'))
 
     const router = createRouter({ history: createMemoryHistory(), routes })
     await router.push('/dashboard/student/discover/inst-1')
@@ -275,6 +375,12 @@ describe('InstructorPackagesPage & InstructorDetailPage term flows', () => {
 
     expect(wrapper.find('[data-test="term-packages-section"]').exists()).toBe(true)
     expect(wrapper.text()).toContain('ترم مکالمه پیشرفته')
+
+    // Verify single-slot unavailable error clears slot and informs user clearly
+    await wrapper.get('[data-test="availability-slot"]').trigger('click')
+    await wrapper.get('[data-test="book-class"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-test="booking-drawer"]').text()).toContain('تکمیل')
 
     await wrapper.get('[data-test="enroll-term-btn"]').trigger('click')
     expect(wrapper.find('[data-test="term-enroll-modal"]').exists()).toBe(true)
@@ -291,3 +397,4 @@ describe('InstructorPackagesPage & InstructorDetailPage term flows', () => {
     expect(wrapper.text()).toContain('PAY-1234ABCD')
   })
 })
+

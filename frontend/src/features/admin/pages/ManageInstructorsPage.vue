@@ -1030,4 +1030,29 @@ onBeforeUnmount(() => {
   font-family: inherit;
   font-size: var(--font-size-sm);
 }
+
+@media (max-width: 600px) {
+  .search-box {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .filter,
+  .action {
+    min-height: 44px;
+  }
+
+  .close-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .panel {
+    padding: 18px 16px;
+  }
+
+  .dossier-grid {
+    grid-template-columns: 1fr;
+  }
+}
 </style>

@@ -474,4 +474,79 @@ describe('Backend P0/P1 audit regressions (SQLite + Express)', () => {
     })
     expect(validUpload.status).toBe(201)
   })
+
+  it('creates multi-day alternating packages, rejects 409 conflicts on any day, and enrolls sessions atomically', async () => {
+    const sara = storeMod.getUserByEmail('sara@institute.com')!
+    const saraToken = await login('sara@institute.com', 'Password123!')
+    const studentToken = await login('student@institute.com', 'Student@1234')
+
+    // Compute the first upcoming Wednesday 19:00 Tehran session for this package
+    const { generateTermClassDates } = await import('../../../shared/termSchedule.js')
+    const preview = generateTermClassDates({
+      day_of_week: ['Monday', 'Wednesday'],
+      start_time: '19:00',
+      total_sessions: 4,
+      duration_minutes: 60,
+      alternating_weeks: true,
+    })
+    expect(preview).toHaveLength(4)
+
+    // Add a time-off block conflicting with session #2 (Wednesday)
+    const conflictTimeOff = {
+      id: `toff-test-${Date.now()}`,
+      instructor_id: sara.id,
+      start_at: preview[1]!.start_at,
+      end_at: preview[1]!.end_at,
+      reason: 'Workshop overlap test',
+      created_at: new Date().toISOString(),
+    }
+    storeMod.insertTimeOff(conflictTimeOff)
+
+    const conflictCreate = await apiJson<{ error?: { code: string } }>(
+      'POST',
+      '/api/v1/packages',
+      saraToken,
+      {
+        title: 'تست تداخل چندروزه',
+        total_sessions: 4,
+        price: 2000000,
+        duration_minutes: 60,
+        day_of_week: ['Monday', 'Wednesday'],
+        alternating_weeks: true,
+        start_time: '19:00',
+      },
+    )
+    expect(conflictCreate.status).toBe(409)
+    expect(conflictCreate.data.error?.code).toBe('SCHEDULE_CONFLICT')
+
+    // Remove the time-off conflict and create cleanly
+    storeMod.deleteTimeOff(conflictTimeOff.id)
+
+    const createdPkg = await apiJson<{
+      id: string
+      day_of_week: string[]
+      alternating_weeks: boolean
+    }>('POST', '/api/v1/packages', saraToken, {
+      title: 'ترم مکالمه دوشنبه و چهارشنبه',
+      total_sessions: 4,
+      price: 2400000,
+      duration_minutes: 60,
+      day_of_week: ['Monday', 'Wednesday'],
+      alternating_weeks: true,
+      start_time: '19:00',
+    })
+    expect(createdPkg.status).toBe(201)
+    expect(createdPkg.data.day_of_week).toEqual(['Monday', 'Wednesday'])
+    expect(createdPkg.data.alternating_weeks).toBe(true)
+
+    const enrolled = await apiJson<{ classes: Array<{ id: string }> }>(
+      'POST',
+      `/api/v1/packages/${createdPkg.data.id}/enroll`,
+      studentToken,
+      { payment_method: 'online_gateway', note: 'Multi-day enrollment' },
+    )
+    expect(enrolled.status).toBe(201)
+    expect(enrolled.data.classes).toHaveLength(4)
+  })
 })
+

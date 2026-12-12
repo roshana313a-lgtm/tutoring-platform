@@ -29,6 +29,7 @@ import {
   enrollInPackage,
   fetchPublicPackages,
   fetchStudentEnrollments,
+  formatPackageSchedule,
   type TermPackage,
 } from '../../packages/api/packages'
 import { createBooking, toggleFavoriteInstructor } from '../../student/api/student'
@@ -196,9 +197,28 @@ async function handleBook(): Promise<void> {
     bookingNote.value = ''
     bookingSuccess.value = true
     toast.success(t('student.booking.success'))
-  } catch {
-    bookingError.value = t('student.booking.conflict')
-    toast.error(t('student.booking.conflict'))
+  } catch (err) {
+    if (err instanceof ApiError) {
+      if (err.code === 'SLOT_UNAVAILABLE') {
+        const bookedSlot = (profile.value?.availability_slots ?? []).find(
+          (s) => s.id === selectedSlotId.value,
+        )
+        if (bookedSlot) bookedSlot.is_booked = true
+        selectedSlotId.value = ''
+        bookingError.value = t('student.booking.slotUnavailableError')
+      } else if (err.code === 'SLOT_EXPIRED') {
+        bookingError.value = t('student.booking.slotExpiredError')
+      } else if (err.code === 'BOOKING_HORIZON_EXCEEDED') {
+        bookingError.value = t('student.booking.horizonExceededError')
+      } else if (err.code === 'TIME_OFF_CONFLICT') {
+        bookingError.value = t('student.booking.timeOffConflictError')
+      } else {
+        bookingError.value = t('student.booking.conflict')
+      }
+    } else {
+      bookingError.value = t('student.booking.conflict')
+    }
+    toast.error(bookingError.value)
   } finally {
     bookingSubmitting.value = false
   }
@@ -217,6 +237,16 @@ function closeTermEnrollModal(): void {
   enrollModalPkg.value = null
   enrollError.value = ''
   enrollSuccessInfo.value = null
+}
+
+function formatConflictDate(err: ApiError): string {
+  const details = err.details as { conflicts?: Array<{ start_at?: string }> } | undefined
+  const firstIso = details?.conflicts?.[0]?.start_at
+  if (!firstIso) return ''
+  return new Intl.DateTimeFormat(locale.value === 'fa' ? 'fa-IR' : 'en-US', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(new Date(firstIso))
 }
 
 async function handleConfirmTermEnroll(): Promise<void> {
@@ -250,8 +280,16 @@ async function handleConfirmTermEnroll(): Promise<void> {
     if (err instanceof ApiError) {
       if (err.code === 'ALREADY_ENROLLED') {
         enrollError.value = t('student.packages.modal.alreadyEnrolledError')
-      } else if (err.code === 'SCHEDULE_CONFLICT' || err.code === 'STUDENT_SCHEDULE_CONFLICT') {
-        enrollError.value = t('student.packages.modal.conflictError')
+      } else if (err.code === 'SCHEDULE_CONFLICT') {
+        const dateStr = formatConflictDate(err)
+        enrollError.value = dateStr
+          ? t('student.packages.modal.instructorConflictError', { date: dateStr })
+          : t('student.packages.modal.conflictError')
+      } else if (err.code === 'STUDENT_SCHEDULE_CONFLICT') {
+        const dateStr = formatConflictDate(err)
+        enrollError.value = dateStr
+          ? t('student.packages.modal.studentConflictError', { date: dateStr })
+          : t('student.packages.modal.conflictError')
       } else {
         enrollError.value = err.message || t('errors.action')
       }
@@ -444,10 +482,13 @@ watch(instructorId, () => {
                 <p class="term-schedule">
                   <CalendarDays :size="14" />
                   {{
-                    t('student.packages.weeklySchedule', {
-                      day: t(`student.packages.days.${pkg.day_of_week}`),
-                      time: pkg.start_time,
-                    })
+                    formatPackageSchedule(
+                      pkg.day_of_week,
+                      pkg.start_time,
+                      pkg.alternating_weeks,
+                      t,
+                      locale,
+                    )
                   }}
                   ·
                   {{
@@ -666,10 +707,13 @@ watch(instructorId, () => {
               <span>{{ t('student.packages.modal.schedule') }}</span>
               <strong>
                 {{
-                  t('student.packages.weeklySchedule', {
-                    day: t(`student.packages.days.${enrollModalPkg.day_of_week}`),
-                    time: enrollModalPkg.start_time,
-                  })
+                  formatPackageSchedule(
+                    enrollModalPkg.day_of_week,
+                    enrollModalPkg.start_time,
+                    enrollModalPkg.alternating_weeks,
+                    t,
+                    locale,
+                  )
                 }}
               </strong>
             </div>
@@ -1359,14 +1403,17 @@ watch(instructorId, () => {
 .term-price strong {
   color: var(--primary);
   font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
 }
 
 .term-price span {
   color: var(--text-muted);
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
 
 .enroll-term-btn {
+  min-height: 40px;
   padding: 8px 14px;
   border: 1px solid var(--primary);
   border-radius: var(--radius);
@@ -1406,6 +1453,8 @@ watch(instructorId, () => {
   flex-direction: column;
   gap: 14px;
   width: min(500px, 100%);
+  max-height: 90vh;
+  overflow-y: auto;
   padding: 22px 24px;
   border-radius: var(--radius-lg);
   background: var(--card-bg);
@@ -1436,8 +1485,9 @@ watch(instructorId, () => {
 .modal-close {
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
+  flex: none;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--bg);
@@ -1466,6 +1516,7 @@ watch(instructorId, () => {
 
 .summary-row strong {
   color: var(--text);
+  text-align: end;
 }
 
 .summary-total {
@@ -1477,6 +1528,7 @@ watch(instructorId, () => {
 .summary-total strong {
   color: var(--primary);
   font-size: var(--font-size-body);
+  font-variant-numeric: tabular-nums;
 }
 
 .modal-select {
@@ -1493,10 +1545,12 @@ watch(instructorId, () => {
 .modal-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
 }
 
 .cancel-modal-btn {
+  min-height: 44px;
   padding: 11px 16px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -1515,6 +1569,32 @@ watch(instructorId, () => {
 
   .sticky-drawer {
     position: static;
+  }
+}
+
+@media (max-width: 600px) {
+  .slot-btn,
+  .enroll-term-btn,
+  .fav-pill,
+  .modal-close,
+  .book-button {
+    min-height: 44px;
+  }
+
+  .modal-close {
+    min-width: 44px;
+  }
+
+  .modal-card {
+    padding: 18px 16px;
+  }
+
+  .term-card-footer {
+    flex-wrap: wrap;
+  }
+
+  .enroll-term-btn {
+    width: 100%;
   }
 }
 </style>

@@ -14,6 +14,7 @@ import {
   ClipboardX,
   Clock,
   Eye,
+  Layers,
   ShieldAlert,
   Sparkles,
   Star,
@@ -63,6 +64,7 @@ const cards = computed(() => {
         trend: t('student.dashboard.trendActive'),
         tone: 'indigo' as const,
         icon: Wallet,
+        to: { name: 'dashboard-evaluations', query: { tab: 'reviews' } },
       }
     : {
         key: 'students' as const,
@@ -72,6 +74,7 @@ const cards = computed(() => {
         trend: t('student.dashboard.trendActive'),
         tone: 'indigo' as const,
         icon: Users,
+        to: { name: 'dashboard-students' },
       }
 
   return [
@@ -83,6 +86,7 @@ const cards = computed(() => {
       trend: t('student.dashboard.trendActive'),
       tone: 'emerald' as const,
       icon: CalendarCheck,
+      to: { name: 'dashboard-classes' },
     },
     {
       key: 'grading' as const,
@@ -92,6 +96,7 @@ const cards = computed(() => {
       trend: t('student.dashboard.trendPending'),
       tone: 'amber' as const,
       icon: ClipboardCheck,
+      to: { name: 'dashboard-homework-new' },
     },
     thirdCard,
   ]
@@ -262,6 +267,15 @@ const pendingActions = computed(() => {
   }
 
   items.push({
+    key: 'packages',
+    label: t('instructor.dashboard.actionPackages'),
+    cta: t('instructor.dashboard.actionPackagesCta'),
+    to: { name: 'dashboard-instructor-packages' },
+    tone: 'indigo',
+    icon: Layers,
+  })
+
+  items.push({
     key: 'evaluate',
     label: t('instructor.dashboard.actionEvaluate'),
     cta: t('instructor.dashboard.actionEvaluateCta'),
@@ -335,6 +349,14 @@ onMounted(load)
             <CalendarClock :size="16" />
             {{ t('instructor.dashboard.manageAvailability') }}
           </RouterLink>
+          <RouterLink
+            :to="{ name: 'dashboard-instructor-packages' }"
+            class="action-btn secondary"
+            data-test="hero-manage-packages"
+          >
+            <Layers :size="16" />
+            {{ t('instructor.dashboard.managePackages') }}
+          </RouterLink>
           <RouterLink :to="{ name: 'dashboard-homework-new' }" class="action-btn primary">
             <BookOpenCheck :size="16" />
             {{ t('instructor.dashboard.openGradingInbox') }}
@@ -360,11 +382,13 @@ onMounted(load)
     </p>
 
     <div class="stat-grid" data-test="instructor-stats">
-      <article
+      <RouterLink
         v-for="card in cards"
         :key="card.key"
+        :to="card.to"
         class="stat-card"
         data-test="instructor-stat"
+        :data-card-key="card.key"
       >
         <div class="stat-head">
           <span class="stat-icon" :class="`tone-${card.tone}`" aria-hidden="true">
@@ -378,7 +402,7 @@ onMounted(load)
         <span class="stat-label">{{ card.title }}</span>
         <strong class="stat-value tabular" data-test="stat-value">{{ card.value }}</strong>
         <span class="stat-hint">{{ card.hint }}</span>
-      </article>
+      </RouterLink>
     </div>
 
     <div class="analytics-grid">
@@ -820,6 +844,8 @@ onMounted(load)
   border-top: 2px solid var(--primary);
   border-radius: var(--radius-lg);
   background: var(--card-bg);
+  color: inherit;
+  text-decoration: none;
   box-shadow: var(--shadow);
   transition:
     transform 0.18s ease,
@@ -1309,9 +1335,32 @@ onMounted(load)
 }
 
 @media (max-width: 600px) {
+  .hero-card {
+    padding: 20px 18px;
+  }
+
   .hero-top {
     align-items: flex-start;
     flex-direction: column;
+  }
+
+  .welcome-actions {
+    width: 100%;
+  }
+
+  .action-btn {
+    min-height: 44px;
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+
+  .pending-cta,
+  .mini-cta,
+  .panel-link,
+  .step-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
   }
 
   .pending-action-row,
