@@ -198,9 +198,28 @@ describe('Backend P0/P1 audit regressions (SQLite + Express)', () => {
     expect(horizonRes.status).toBe(409)
     expect(horizonRes.data.error?.code).toBe('BOOKING_HORIZON_EXCEEDED')
 
-    // 2. Booking within 3h cannot be cancelled or rescheduled when min_cancellation_hours=12
-    const soonStart = new Date(Date.now() + 3 * 3_600_000).toISOString()
-    const soonEnd = new Date(Date.now() + 4 * 3_600_000).toISOString()
+    // 2. Booking within 12h cannot be cancelled or rescheduled when min_cancellation_hours=12
+    const existingSoon = [
+      ...storeMod.listInstructorScheduleIntervals(sara.id),
+      ...storeMod.listBookings({ studentId: student.id }),
+    ]
+    let soonStart = new Date(Date.now() + 2 * 3_600_000).toISOString()
+    let soonEnd = new Date(Date.now() + 3 * 3_600_000).toISOString()
+    for (let h = 1; h <= 10; h += 1) {
+      const candStart = new Date(Date.now() + h * 3_600_000).toISOString()
+      const candEnd = new Date(Date.now() + (h + 1) * 3_600_000).toISOString()
+      const collides = existingSoon.some(
+        (b) =>
+          (!('status' in b) || !String(b.status).startsWith('cancelled_')) &&
+          Date.parse(candStart) < Date.parse(b.end_at) &&
+          Date.parse(candEnd) > Date.parse(b.start_at),
+      )
+      if (!collides) {
+        soonStart = candStart
+        soonEnd = candEnd
+        break
+      }
+    }
     const soonSlotId = `slot-soon-${Date.now()}`
     storeMod.insertSlot({
       id: soonSlotId,

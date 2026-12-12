@@ -247,15 +247,22 @@ describe('InstructorPackagesPage & InstructorDetailPage term flows', () => {
 
     expect(wrapper.find('[data-test="packages-empty"]').exists()).toBe(true)
 
-    // Unchecking default Monday leaves 0 days -> triggers client validation error
+    // Unchecking default Saturday + Wednesday leaves 0 days -> triggers client validation error
     await wrapper.get('[data-test="pkg-title"]').setValue('ترم تابستان آیلتس')
-    await wrapper.get('[data-test="pkg-day-Monday"]').setValue(false)
+    await wrapper.get('[data-test="pkg-day-Saturday"]').setValue(false)
+    await wrapper.get('[data-test="pkg-day-Wednesday"]').setValue(false)
     await wrapper.get('[data-test="create-package-form"]').trigger('submit')
     await flushPromises()
     expect(wrapper.find('[data-test="pkg-form-error"]').exists()).toBe(true)
     expect(mockCreatePackage).not.toHaveBeenCalled()
 
-    // Select Monday + Wednesday + Alternating Weeks
+    // Quick preset works (2 days: Sat & Tue), then customize to Monday + Wednesday + Alternating Weeks
+    await wrapper.get('[data-test="preset-sat-tue"]').trigger('click')
+    expect((wrapper.get('[data-test="pkg-day-Saturday"]').element as HTMLInputElement).checked).toBe(true)
+    expect((wrapper.get('[data-test="pkg-day-Tuesday"]').element as HTMLInputElement).checked).toBe(true)
+
+    await wrapper.get('[data-test="pkg-day-Saturday"]').setValue(false)
+    await wrapper.get('[data-test="pkg-day-Tuesday"]').setValue(false)
     await wrapper.get('[data-test="pkg-day-Monday"]').setValue(true)
     await wrapper.get('[data-test="pkg-day-Wednesday"]').setValue(true)
     await wrapper.get('[data-test="pkg-alternating"]').setValue(true)

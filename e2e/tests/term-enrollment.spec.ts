@@ -22,8 +22,9 @@ test.describe('Term-Based Enrollment Flow', () => {
     await page.locator('[data-test="pkg-title"]').fill(termTitle)
     await page.locator('[data-test="pkg-sessions"]').fill('8')
     await page.locator('[data-test="pkg-duration"]').fill('60')
-    // Uncheck default Monday and check Tuesday + Thursday
-    await page.locator('[data-test="pkg-day-Monday"]').uncheck()
+    // Switch default Saturday + Wednesday to Tuesday + Thursday via checkboxes
+    await page.locator('[data-test="pkg-day-Saturday"]').uncheck()
+    await page.locator('[data-test="pkg-day-Wednesday"]').uncheck()
     await page.locator('[data-test="pkg-day-Tuesday"]').check()
     await page.locator('[data-test="pkg-day-Thursday"]').check()
     await page.locator('[data-test="pkg-alternating"]').check()

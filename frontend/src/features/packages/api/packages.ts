@@ -154,6 +154,56 @@ export function enrollInPackage(
   )
 }
 
+export function previewPackageSessionDates(params: {
+  day_of_week: DayOfWeek[]
+  start_time: string
+  total_sessions: number
+  alternating_weeks: boolean
+  limit?: number
+}): string[] {
+  const days = normalizePackageDays(params.day_of_week)
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(params.start_time.trim())
+  if (days.length === 0 || !match) return []
+
+  const dayMap: Record<DayOfWeek, number> = {
+    Sunday: 0,
+    Monday: 1,
+    Tuesday: 2,
+    Wednesday: 3,
+    Thursday: 4,
+    Friday: 5,
+    Saturday: 6,
+  }
+  const targetDows = new Set(days.map((d) => dayMap[d]))
+  const hour = Number(match[1])
+  const minute = Number(match[2])
+  const limit = Math.min(Math.max(1, params.total_sessions || 1), params.limit ?? 4)
+  const offsetMs = 210 * 60_000
+  const localRef = new Date(Date.now() + offsetMs)
+  const localRefMs = localRef.getTime()
+  const out: string[] = []
+  let firstMatchOffset: number | null = null
+
+  for (let dayOffset = 0; dayOffset <= 120 && out.length < limit; dayOffset += 1) {
+    const sessionLocalMs = Date.UTC(
+      localRef.getUTCFullYear(),
+      localRef.getUTCMonth(),
+      localRef.getUTCDate() + dayOffset,
+      hour,
+      minute,
+      0,
+      0,
+    )
+    if (sessionLocalMs <= localRefMs) continue
+    if (!targetDows.has(new Date(sessionLocalMs).getUTCDay())) continue
+    if (firstMatchOffset === null) firstMatchOffset = dayOffset
+    const cycleWeek = Math.floor((dayOffset - firstMatchOffset) / 7)
+    if (params.alternating_weeks && cycleWeek % 2 === 1) continue
+    out.push(new Date(sessionLocalMs - offsetMs).toISOString())
+  }
+  return out
+}
+
 export function fetchStudentEnrollments(): Promise<TermEnrollment[]> {
   return http.get<TermEnrollment[]>('/api/v1/student/enrollments')
 }

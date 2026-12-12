@@ -17,6 +17,7 @@ import {
   createInstructorPackage,
   fetchInstructorPackages,
   formatPackageSchedule,
+  previewPackageSessionDates,
   type DayOfWeek,
   type InstructorPackageEnrollment,
   type TermPackage,
@@ -42,6 +43,17 @@ const formError = ref('')
 const packages = ref<TermPackage[]>([])
 const enrollments = ref<InstructorPackageEnrollment[]>([])
 
+const DAY_PRESETS: Array<{ key: string; labelKey: string; days: DayOfWeek[] }> = [
+  { key: 'sat-tue', labelKey: 'instructor.packages.presetSatTue', days: ['Saturday', 'Tuesday'] },
+  { key: 'sun-wed', labelKey: 'instructor.packages.presetSunWed', days: ['Sunday', 'Wednesday'] },
+  { key: 'mon-thu', labelKey: 'instructor.packages.presetMonThu', days: ['Monday', 'Thursday'] },
+  {
+    key: 'sat-mon-wed',
+    labelKey: 'instructor.packages.presetSatMonWed',
+    days: ['Saturday', 'Monday', 'Wednesday'],
+  },
+]
+
 const form = reactive<{
   title: string
   total_sessions: number
@@ -55,17 +67,53 @@ const form = reactive<{
   total_sessions: 8,
   price: 3200000,
   duration_minutes: 60,
-  day_of_week: ['Monday'],
+  day_of_week: ['Saturday', 'Wednesday'],
   alternating_weeks: false,
   start_time: '18:00',
 })
 
+const orderedSelectedDays = computed(() => DAYS.filter((d) => form.day_of_week.includes(d)))
+
+function applyPreset(days: DayOfWeek[]): void {
+  form.day_of_week = [...days]
+}
+
+function isPresetActive(days: DayOfWeek[]): boolean {
+  return (
+    orderedSelectedDays.value.length === days.length &&
+    days.every((d) => orderedSelectedDays.value.includes(d))
+  )
+}
+
 const schedulePreview = computed(() => {
-  if (form.day_of_week.length === 0) {
+  if (orderedSelectedDays.value.length === 0) {
     return t('instructor.packages.noDaysSelectedError')
   }
-  const orderedDays = DAYS.filter((d) => form.day_of_week.includes(d))
-  return formatPackageSchedule(orderedDays, form.start_time, form.alternating_weeks, t, locale.value)
+  return formatPackageSchedule(
+    orderedSelectedDays.value,
+    form.start_time,
+    form.alternating_weeks,
+    t,
+    locale.value,
+  )
+})
+
+const upcomingPreviewDates = computed(() => {
+  if (orderedSelectedDays.value.length === 0) return []
+  return previewPackageSessionDates({
+    day_of_week: orderedSelectedDays.value,
+    start_time: form.start_time,
+    total_sessions: Number(form.total_sessions) || 4,
+    alternating_weeks: form.alternating_weeks,
+    limit: 4,
+  }).map((iso) =>
+    new Intl.DateTimeFormat(locale.value === 'fa' ? 'fa-IR' : 'en-US', {
+      weekday: 'short',
+      month: 'short',
+      day: 'numeric',
+      timeZone: 'Asia/Tehran',
+    }).format(new Date(iso)),
+  )
 })
 
 function formatConflictDate(err: ApiError): string {
@@ -221,7 +269,32 @@ onMounted(() => {
           </div>
 
           <div class="field">
-            <span>{{ t('instructor.packages.dayOfWeekLabel') }}</span>
+            <div class="field-label-row">
+              <span>{{ t('instructor.packages.dayOfWeekLabel') }}</span>
+              <span class="days-count-badge tabular" data-test="pkg-days-count">
+                {{
+                  t('instructor.packages.selectedDaysCount', {
+                    count: formatNumber(orderedSelectedDays.length, locale),
+                  })
+                }}
+              </span>
+            </div>
+
+            <div class="presets-row">
+              <span class="presets-label">{{ t('instructor.packages.quickPresetsLabel') }}</span>
+              <button
+                v-for="preset in DAY_PRESETS"
+                :key="preset.key"
+                type="button"
+                class="preset-btn"
+                :class="{ 'is-active': isPresetActive(preset.days) }"
+                :data-test="`preset-${preset.key}`"
+                @click="applyPreset(preset.days)"
+              >
+                {{ t(preset.labelKey) }}
+              </button>
+            </div>
+
             <div class="days-checkbox-grid" data-test="pkg-days">
               <label
                 v-for="day in DAYS"
@@ -267,10 +340,16 @@ onMounted(() => {
             </div>
           </label>
 
-          <p class="schedule-preview" data-test="pkg-schedule-preview">
-            <strong>{{ t('instructor.packages.schedulePreviewLabel') }}</strong>
-            <span>{{ schedulePreview }}</span>
-          </p>
+          <div class="schedule-preview" data-test="pkg-schedule-preview">
+            <div class="preview-line">
+              <strong>{{ t('instructor.packages.schedulePreviewLabel') }}</strong>
+              <span>{{ schedulePreview }}</span>
+            </div>
+            <div v-if="upcomingPreviewDates.length > 0" class="preview-dates tabular">
+              <span>{{ t('instructor.packages.upcomingDatesHint') }}</span>
+              <span>{{ upcomingPreviewDates.join(' · ') }}</span>
+            </div>
+          </div>
 
           <p v-if="formError" class="inline-error" role="alert" data-test="pkg-form-error">
             {{ formError }}
@@ -539,6 +618,58 @@ onMounted(() => {
   border-color: var(--primary);
 }
 
+.field-label-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.days-count-badge {
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--primary-light);
+  color: var(--primary);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.presets-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.presets-label {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.preset-btn {
+  padding: 5px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--card-bg);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease;
+}
+
+.preset-btn:hover,
+.preset-btn.is-active {
+  border-color: var(--primary);
+  background: var(--primary-light);
+  color: var(--primary);
+}
+
 .days-checkbox-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(105px, 1fr));
@@ -615,8 +746,8 @@ onMounted(() => {
 
 .schedule-preview {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  flex-direction: column;
+  gap: 4px;
   margin: 0;
   padding: 10px 12px;
   border: 1px dashed rgba(31, 111, 92, 0.35);
@@ -624,6 +755,19 @@ onMounted(() => {
   background: var(--primary-light);
   color: var(--primary);
   font-size: var(--font-size-xs);
+}
+
+.preview-line,
+.preview-dates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  line-height: 1.6;
+}
+
+.preview-dates {
+  font-size: 11px;
+  color: var(--text-muted);
 }
 
 .primary-btn {
@@ -834,7 +978,8 @@ onMounted(() => {
     grid-template-columns: 1fr;
   }
 
-  .day-chip {
+  .day-chip,
+  .preset-btn {
     min-height: 44px;
   }
 
